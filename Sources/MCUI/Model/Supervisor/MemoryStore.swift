@@ -87,19 +87,29 @@ public final class MemoryStore {
     /// or edited one is listed anew).
     func apply(notes list: [SupervisorNote], more: Int, now: Date) {
         var seen = Set<UUID>()
+        let old = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         notes = list.prefix(Self.maxNotes).filter { seen.insert($0.id).inserted }.map { MemoryNoteModel($0, now: now) }
         self.more = max(more, 0) + max(list.count - Self.maxNotes, 0)
         hasLoaded = true
-        settle()
+        settle(changedFrom: old)
     }
 
-    /// Forgets what waited on the host: its next list (or an error) is the answer.
-    func settle() {
-        let ids = Set(notes.map(\.id))
+    /// The host's new list answers what waited on the notes it changed: a note gone ends its
+    /// delete (and anything else), one with a new text ends its edit, one confirmed anew (a
+    /// new date) ends its confirmation. What waits on an unchanged note keeps waiting.
+    private func settle(changedFrom old: [UUID: MemoryNoteModel]) {
+        let now = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        confirming = confirming.filter { id in now[id].map { $0.vouchedAt == old[id]?.vouchedAt } ?? false }
+        saving = saving.filter { id in now[id].map { $0.text == old[id]?.text && $0.vouchedAt == old[id]?.vouchedAt } ?? false }
+        deleting = deleting.filter { now[$0] != nil }
+        if let selection, now[selection] == nil { self.selection = nil }
+    }
+
+    /// The link went: nothing waiting will be answered.
+    func dropPending() {
         confirming = []
         saving = []
-        deleting = deleting.intersection(ids)
-        if let selection, !ids.contains(selection) { self.selection = nil }
+        deleting = []
     }
 
     /// The link went, or the view closed on the host.
@@ -143,12 +153,13 @@ public final class MemoryStore {
 
     /// Every note as Markdown, grouped by scope: kinds and reasons, never an id.
     public static func markdown(_ all: [MemoryNoteModel]) -> String {
-        var groups: [(label: String, notes: [MemoryNoteModel])] = []
+        // Grouped by the project's path (two projects may share a name), titled by its name.
+        var groups: [(path: String, label: String, notes: [MemoryNoteModel])] = []
         for note in all {
-            if let index = groups.firstIndex(where: { $0.label == note.scopeLabel }) {
+            if let index = groups.firstIndex(where: { $0.path == note.scopePath }) {
                 groups[index].notes.append(note)
             } else {
-                groups.append((note.scopeLabel, [note]))
+                groups.append((note.scopePath, note.scopeLabel, [note]))
             }
         }
         let sections = groups.map { group in
@@ -162,7 +173,7 @@ public final class MemoryStore {
         return "- \(kindLabel(note.kind)): \(note.text)\(reason)"
     }
 
-    public static func kindLabel(_ kind: MemoryKind) -> String {
+    public nonisolated static func kindLabel(_ kind: MemoryKind) -> String {
         switch kind {
         case .fact: "Fact"
         case .preference: "Preference"

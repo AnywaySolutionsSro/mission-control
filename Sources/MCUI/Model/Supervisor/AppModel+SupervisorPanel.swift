@@ -20,7 +20,7 @@ extension AppModel {
         case .inbox: return selectedCard.map { .decision($0.id) } ?? .inbox
         case .sessions: return selectedSession.map { .session($0.id) } ?? .sessions
         case .decided: return .decided
-        case .supervisor: return .supervisor
+        case .supervisor: return supervisorPage.tab == .memory ? .memory : .supervisor
         case .dashboard: return .dashboard
         case .home: return .home
         }
@@ -65,6 +65,8 @@ extension AppModel {
         case .project(let path): (area, item) = (.project, projectName(path))
         case .home: return "Home · \(pending.count) waiting"
         case .supervisor: (area, item) = (.supervisor, Self.goalCount(board.shownGoals.filter { GoalBoardStore.isOpen($0.goal) }.count))
+        // Short enough for the chip: the Memory tab says where it is.
+        case .memory: return "Memory · " + Self.noteCount(shownMemoryNotes.count)
         }
         return item.map { area.label + " · " + $0 } ?? area.label
     }
@@ -94,6 +96,8 @@ extension AppModel {
                 usage: usage, health: dashboardHealth, pending: pending, sessions: sessions, projectCount: sidebarProjects.count)
         case .supervisor:
             return SupervisorContextBuilder.goals(board.shownGoals)
+        case .memory:
+            return SupervisorContextBuilder.memory(shownMemoryNotes)
         case .project(let path):
             let page = projectPage?.projectPath == path ? projectPage : nil
             return SupervisorContextBuilder.project(
@@ -101,8 +105,12 @@ extension AppModel {
         }
     }
 
-    static func goalCount(_ count: Int) -> String {
+    nonisolated static func goalCount(_ count: Int) -> String {
         count == 1 ? "1 open goal" : "\(count) open goals"
+    }
+
+    nonisolated static func noteCount(_ count: Int) -> String {
+        count == 1 ? "1 note" : "\(count) notes"
     }
 
     /// The Studio's health as the dashboard shows it, label and value.

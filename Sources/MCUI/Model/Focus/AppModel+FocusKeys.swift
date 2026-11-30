@@ -206,7 +206,7 @@ extension AppModel {
             + ShortcutCatalog.assistant(
                 thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
                 board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals)),
-                memory: isShowingSupervisorPage && supervisorPage.tab == .memory)
+                memory: isShowingSupervisorPage && supervisorPage.tab == .memory, palette: true)
     }
 
     // MARK: Rewind by keys

@@ -111,7 +111,7 @@ On the conversation, `j` and `k` move through the turns, `o` or Return opens or 
 |---|---|
 | Typing | Find a command, a supervisor row, a session or a project |
 | ↑ ↓ | Move through the list |
-| Return | Run the highlighted command. Right after ⌘K no row is highlighted: type or move first |
+| Return | Run the highlighted command. Right after ⌘K no row is highlighted (type or move first), except **Start the next step: …** on the Supervisor page or a project page |
 | ⌥Return | Ask the supervisor what you typed, with what is on screen. Escape in its message field brings the keyboard back where it was |
 | Escape, or a click outside | Close the palette; the keyboard goes back where it was |
 

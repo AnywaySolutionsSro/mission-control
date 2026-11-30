@@ -69,7 +69,10 @@ struct MemoryView: View {
         .onChange(of: memory.hasKeyboard, initial: true) { _, has in
             if focused != has { focused = has }
         }
-        .onChange(of: model.blurToken) { focused = false }
+        .onChange(of: model.blurToken) {
+            focused = false
+            memory.hasKeyboard = false
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Notes")
     }

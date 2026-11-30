@@ -106,6 +106,9 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("4")
             Button("Dashboard", action: actions.showDashboard)
                 .keyboardShortcut("5")
+            Divider()
+            Button("Command Palette…", action: actions.openPalette)
+                .keyboardShortcut("k")
         }
         CommandMenu("Session") {
             Button("Open in Terminal or Return", action: actions.toggleTerminal)
@@ -118,8 +121,6 @@ public struct AppCommands: Commands {
                 .keyboardShortcut(".")
             Button("Rename Session…", action: actions.renameSession)
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("Command Palette…", action: actions.openPalette)
-                .keyboardShortcut("k")
             Button("Agents…", action: actions.openAgents)
                 .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()

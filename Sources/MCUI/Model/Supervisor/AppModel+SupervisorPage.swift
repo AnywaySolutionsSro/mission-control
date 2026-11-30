@@ -59,9 +59,12 @@ extension AppModel {
             supervisorPanel.isAwaitingReply = true
             onSend(message)
         } else {
-            supervisorPanel.draft = text
+            // Kept for later, after whatever was already being typed.
+            let draft = supervisorPanel.draft
+            supervisorPanel.draft = draft.isEmpty ? text : draft + "\n" + text
         }
-        supervisorPanel.askedFrom = returnTo
+        // Asked from this same composer: Escape there only leaves it.
+        supervisorPanel.askedFrom = returnTo == .supervisorComposer ? nil : returnTo
         supervisorPanel.isFocused = true
     }
 
@@ -115,7 +118,25 @@ extension AppModel {
         guard let step = open.lazy.compactMap({ BoardProgress.next(in: $0.steps) }).first else {
             return showToast(.info, Self.noNextStepMessage)
         }
-        board.select(step.id)
+        startStep(step.id)
+    }
+
+    /// The palette's first row on the Supervisor page (the first followed goal's next step) or
+    /// a project page (that project's goals, followed first): ⌘K, Return opens it. Nil when the
+    /// board is not on screen or has no such step.
+    func nextStepRow() -> PaletteRow? {
+        guard hostServesAssistant, board.hasLoaded, isShowingSupervisorPage || projectPage != nil else { return nil }
+        let open = board.shownGoals.filter { GoalBoardStore.isOpen($0.goal) }
+        let goals = isShowingSupervisorPage ? open.filter(\.goal.follows) : open.filter(\.goal.follows) + open.filter { !$0.goal.follows }
+        guard let step = goals.lazy.compactMap({ BoardProgress.next(in: $0.steps) }).first else { return nil }
+        return SupervisorPaletteRows.nextStepRow(step)
+    }
+
+    /// The board's Return on step `id`, if the board still shows it (its goal unfolded first).
+    func startStep(_ id: UUID) {
+        guard let plan = board.shownGoals.first(where: { $0.steps.contains { $0.id == id } }) else { return }
+        board.setCollapsed(plan.id, false)
+        board.select(id)
         openSelectedStep()
     }
 

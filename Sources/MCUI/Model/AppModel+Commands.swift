@@ -4,6 +4,17 @@ import MCProtocol
 /// Where focus goes back when a palette or argument sheet closes: where it was taken from.
 public enum FocusReturn: Equatable, Sendable {
     case composer, search, none
+    /// The Supervisor's thread composer: the ⌘J panel's, or the one docked on Home or the
+    /// Supervisor page.
+    case supervisorComposer
+    /// A project page's thread composer.
+    case projectComposer
+    /// The goals board, on that row.
+    case board(row: UUID?)
+    /// The memory view's list, on that note.
+    case memory(row: UUID?)
+    /// The suggestions feed (Home's, the Supervisor page's or a project page's), on that row.
+    case feed(row: String?, project: Bool)
 }
 
 /// The command palette (⌘K): its rows, the query and the highlight. Over a session it lists
@@ -20,6 +31,9 @@ public struct PaletteState: Equatable, Sendable {
     /// ↑/↓ moved the highlight since the query last changed.
     public internal(set) var hasMoved = false
     public let returnTo: FocusReturn
+    /// The row an empty query lists first and highlights, so ⌘K, Return does it: the next step
+    /// of the goals on screen (`AppModel.nextStepRow`).
+    public let lead: PaletteRow?
     /// Which opening of the palette this is: a late report from an earlier one's field
     /// (it lost the keyboard as it went) never closes this one.
     let opening: Int
@@ -31,8 +45,12 @@ public struct PaletteState: Equatable, Sendable {
     /// types: an empty query lists the session's own commands (outside a session, the
     /// Supervisor's), and the Supervisor's rows join a session's once the user types. A query
     /// that matches no row is offered to the Supervisor as a question, first.
-    static func ranked(_ index: PaletteIndex, query: String, inSession: Bool) -> RankedRows {
+    static func ranked(_ index: PaletteIndex, query: String, inSession: Bool, lead: PaletteRow? = nil) -> RankedRows {
         let typed = !query.isEmpty
+        if !typed, let lead {
+            let rest = ranked(index, query: query, inSession: inSession)
+            return RankedRows(rows: Array(([lead] + rest.rows).prefix(rowLimit)), hidden: rest.hidden)
+        }
         let ranked = index.ranked(query: query, limit: rowLimit) { row in
             switch row.section {
             case CommandPalette.Section.sessions, CommandPalette.Section.projects: typed
@@ -45,17 +63,20 @@ public struct PaletteState: Equatable, Sendable {
     }
 
     /// A row is highlighted once the user typed or moved: Return right after ⌘K has nothing
-    /// to choose.
+    /// to choose, unless the palette leads with the next step. Over a session the row that
+    /// would ask the Supervisor is never highlighted: there only ⌥↩ asks.
     public var showsHighlight: Bool {
-        !query.isEmpty || hasMoved
+        if sessionId != nil, rows.count == 1, case .askSupervisor = rows[0].action, !hasMoved { return false }
+        return !query.isEmpty || hasMoved || lead != nil
     }
 
-    init(sessionId: String?, index: PaletteIndex, returnTo: FocusReturn, opening: Int = 0) {
+    init(sessionId: String?, index: PaletteIndex, returnTo: FocusReturn, opening: Int = 0, lead: PaletteRow? = nil) {
         self.sessionId = sessionId
         self.index = index
         self.returnTo = returnTo
         self.opening = opening
-        let ranked = Self.ranked(index, query: "", inSession: sessionId != nil)
+        self.lead = lead
+        let ranked = Self.ranked(index, query: "", inSession: sessionId != nil, lead: lead)
         rows = ranked.rows
         hidden = ranked.hidden
     }
@@ -63,7 +84,7 @@ public struct PaletteState: Equatable, Sendable {
     /// The same palette ranked for `query`, highlight back on the first row.
     func querying(_ query: String) -> PaletteState {
         var next = self
-        let ranked = Self.ranked(index, query: query, inSession: sessionId != nil)
+        let ranked = Self.ranked(index, query: query, inSession: sessionId != nil, lead: lead)
         next.query = query
         next.rows = ranked.rows
         next.hidden = ranked.hidden
@@ -136,12 +157,12 @@ extension AppModel {
         // In place of the Agents view, focus goes back where the view took it from.
         let fromComposer = isComposerFocused
             || (agentsView.open != nil && session.map { focus.underlying == .composer(sessionId: $0.id) } == true)
-        let returnTo: FocusReturn = fromComposer ? .composer : (editingFields.contains(.search) ? .search : .none)
+        let returnTo = fromComposer ? .composer : takeFocusForPalette()
         agentsView.open = nil
         raiseBackdrop(for: session?.id)
         palette = PaletteState(
             sessionId: session?.id, index: paletteWithPlaces(for: session?.id), returnTo: returnTo,
-            opening: commandBackdropGeneration)
+            opening: commandBackdropGeneration, lead: nextStepRow())
         composerMenu = nil
         isComposerFocused = false
         editingFields.insert(.palette)
@@ -195,11 +216,16 @@ extension AppModel {
             return
         }
         if case .askSupervisor = action {
+            // Over a session Return on it does nothing (⌥↩ asks); a click still does.
+            if index == nil, state.sessionId != nil { return }
             return askSupervisorFromPalette()
         }
         closePalette()
         if case .supervisor(let row) = action {
             return performSupervisorRow(row)
+        }
+        if case .startStep(let id) = action {
+            return startStep(id)
         }
         // A session's own rows need that session; outside one only places and the
         // Supervisor's rows are listed.
@@ -217,7 +243,40 @@ extension AppModel {
         case .composer: focusComposer()
         case .search: requestSearchFocus()
         case .none: break
+        case .supervisorComposer: if wantsSupervisorThread { supervisorPanel.isFocused = true }
+        case .projectComposer: projectPage?.focusComposer()
+        case .board(let row): takeBoard(row: row)
+        case .memory(let row): takeMemory(row: row)
+        case .feed(let row, let project):
+            guard let feed = project ? projectFeed : suggestions else { return }
+            row.map(feed.select)
+            feed.takeKeyboard()
         }
+    }
+
+    /// Where the keyboard is outside a session's composer, as the palette will give it back;
+    /// the place lets go of it, since the palette's field takes it.
+    func takeFocusForPalette() -> FocusReturn {
+        if editingFields.contains(.search) { return .search }
+        if supervisorPanel.isFocused {
+            supervisorPanel.isFocused = false
+            return .supervisorComposer
+        }
+        if editingFields.contains(.threadMessage), projectPage != nil { return .projectComposer }
+        if board.hasKeyboard {
+            board.hasKeyboard = false
+            return .board(row: board.selection)
+        }
+        if supervisorPage.memory.hasKeyboard {
+            supervisorPage.memory.hasKeyboard = false
+            return .memory(row: supervisorPage.memory.selection)
+        }
+        for (feed, project) in [(suggestions, false), (projectFeed, true)] {
+            guard let feed, feed.hasKeyboard else { continue }
+            feed.keyboardChanged(false)
+            return .feed(row: feed.selection, project: project)
+        }
+        return .none
     }
 
     // MARK: Backdrop

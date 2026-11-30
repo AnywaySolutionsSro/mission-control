@@ -70,6 +70,16 @@ public enum SupervisorPaletteRows {
             action: .supervisor(row), caution: nil)
     }
 
+    /// What the next-step row's title starts with.
+    public static let nextStepPrefix = "Start the next step: "
+
+    /// "Start the next step: <title>", the step's title cleaned and cut.
+    static func nextStepRow(_ step: GoalStep) -> PaletteRow {
+        PaletteRow(
+            id: "supervisor:next-step", title: nextStepPrefix + SupervisorText.line(step.title, maxLength: askShownLength),
+            summary: "Open its brief, or ask for one", section: section, action: .startStep(step.id), caution: nil)
+    }
+
     /// The row offered when the typed text matches no other: it sends the text, trimmed, to the
     /// Supervisor. Its title shows the text cleaned and cut; nil for blank text.
     static func askRow(for query: String) -> PaletteRow? {

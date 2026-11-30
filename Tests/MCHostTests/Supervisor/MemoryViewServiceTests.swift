@@ -44,6 +44,12 @@ extension ServerMessage {
             let count = view.messages.count
             // A refused change sends nothing.
             #expect(await r.service.handle(.confirmNote(id: UUID()), client: nil) == [.error("unknown note")])
+            // A card that is not about notes reads and sends nothing.
+            let plan = try await r.propose(.savePlan(PlanDraft(
+                goalId: nil, goalTitle: "A goal", projectPath: r.path, steps: [DraftStep(title: "One", workflow: .plan)], baseRevision: nil)))
+            #expect(await r.act(plan.id) == [])
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(view.messages.count == count)
             // A note saved from a card is listed too.
             let card = try await r.propose(.saveNote(projectPath: r.path, text: "Prefer small commits", kind: .preference))
             #expect(await r.act(card.id) == [])

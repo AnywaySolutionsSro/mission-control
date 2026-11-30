@@ -56,7 +56,7 @@ extension AppModel {
     /// The link went down: what waited is dropped; the list is asked for again when it is back.
     func memoryLinkLost() {
         supervisorPage.memory.isOpenOnHost = false
-        supervisorPage.memory.settle()
+        supervisorPage.memory.dropPending()
         supervisorPage.memory.editor = nil
     }
 
@@ -111,9 +111,21 @@ extension AppModel {
         supervisorPage.memory.editor = NoteEditor(noteId: note.id, text: note.text)
     }
 
+    /// The field changed. A long paste is cut, long enough to be refused for its length, never
+    /// longer, so the field never grows without bound.
     public func updateNoteEditor(_ text: String) {
-        guard supervisorPage.memory.editor != nil, text.utf8.count <= SupervisorNoteLimits.maxBytes * 2 else { return }
-        supervisorPage.memory.editor?.text = text
+        guard supervisorPage.memory.editor != nil else { return }
+        supervisorPage.memory.editor?.text = Self.cut(text, bytes: SupervisorNoteLimits.maxBytes + 1)
+    }
+
+    /// The longest prefix of whole characters within `bytes` UTF-8 bytes.
+    static func cut(_ text: String, bytes: Int) -> String {
+        guard text.utf8.count > bytes else { return text }
+        var used = 0
+        return String(text.prefix { character in
+            used += character.utf8.count
+            return used <= bytes
+        })
     }
 
     /// Escape in the field: the note stays as it was, the list has the keyboard again.
@@ -164,7 +176,7 @@ extension AppModel {
 
     /// The host refused a note request: the note may be acted on again.
     func memoryRequestRefused(_ subject: HostErrorSubject) {
-        guard subject.answers(RequestName.editNote, "confirmNote", "deleteSupervisorNote"),
+        guard subject.answers(RequestName.editNote, RequestName.confirmNote, RequestName.deleteSupervisorNote),
               let id = subject.itemId.flatMap(UUID.init(uuidString:)) else { return }
         let memory = supervisorPage.memory
         memory.confirming.remove(id)

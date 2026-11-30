@@ -11,6 +11,7 @@ import Testing
 @MainActor
 struct MemoryViewTests {
     typealias P = SupervisorPageFixtures
+    typealias A = AssistantFixtures
 
     func memoryPage(features: Set<HostFeature> = P.features) -> (AppModel, SentMessages) {
         let (model, sent) = P.page(features: features)
@@ -28,9 +29,17 @@ struct MemoryViewTests {
         #expect(model.memoryKey(.return) && model.memoryKey(.return))
         #expect(sent.all == [.confirmNote(id: note.id)])
         #expect(MemoryRow.state(note, in: model.supervisorPage.memory) == "Confirming…")
-        // The host's next list settles it.
+        // A list in which the note is unchanged leaves it waiting; one with it confirmed settles it.
         model.apply(.memoryNotes(notes: P.notes, more: 0))
+        #expect(model.supervisorPage.memory.confirming == [note.id])
+        let stale = P.notes[2]
+        let confirmed = SupervisorNote(
+            id: stale.id, projectPath: stale.projectPath, text: stale.text, createdAt: stale.createdAt, kind: stale.kind,
+            scope: stale.scope, confirmedAt: Fixtures.now)
+        model.apply(.memoryNotes(notes: P.notes.map { $0.id == stale.id ? confirmed : $0 }, more: 0))
         #expect(model.supervisorPage.memory.confirming.isEmpty)
+        #expect(model.memoryNotes.first { $0.id == stale.id }?.isStale == false)
+        model.apply(.memoryNotes(notes: P.notes, more: 0))
         #expect(MemoryRow.hint(note) == "↩ confirm · E edit · ⌫ delete")
         #expect(MemoryRow.staleHelp(note).hasPrefix("Not confirmed since "))
         // Return on a fresh note edits it instead.
@@ -131,8 +140,10 @@ struct MemoryViewTests {
         // Unchanged once trimmed: nothing sent.
         #expect(sent.all.isEmpty && model.supervisorPage.memory.editor == nil && model.supervisorPage.memory.hasKeyboard)
         model.beginEditNote(note)
-        model.updateNoteEditor(String(repeating: "x", count: SupervisorNoteLimits.maxBytes * 3))
-        #expect(model.supervisorPage.memory.editor?.text == note.text)
+        // A long paste is cut to one byte past the limit (so it is refused for its length), never dropped.
+        model.updateNoteEditor(String(repeating: "é", count: SupervisorNoteLimits.maxBytes * 3))
+        #expect(model.supervisorPage.memory.editor?.text == String(repeating: "é", count: (SupervisorNoteLimits.maxBytes + 1) / 2))
+        #expect(AppModel.cut("abc", bytes: 10) == "abc")
         model.updateNoteEditor(String(repeating: "x", count: SupervisorNoteLimits.maxBytes + 1))
         model.commitNoteEditor()
         #expect(model.supervisorPage.memory.editor != nil && sent.all.isEmpty)
@@ -154,6 +165,33 @@ struct MemoryViewTests {
         model.beginEditNote(hidden)
         #expect(model.supervisorPage.memory.editor == nil)
         #expect(NoteEditorField.hint == "↩ save · esc keep as it was")
+    }
+
+    @Test func notesOfTwoProjectsWithOneNameStayApartAndOnlyChangedNotesSettle() throws {
+        let twin = "/Users/me/other/mission-control"
+        let notes = [P.note(1, "Ours", project: A.path), P.note(2, "Theirs", project: twin), P.note(3, "Also ours", project: A.path)]
+        let (model, sent) = memoryPage()
+        model.apply(.memoryNotes(notes: notes, more: 0))
+        #expect(model.memoryMarkdown == "# Memory\n\n## mission-control\n- Fact: Ours\n- Fact: Also ours\n\n## mission-control\n- Fact: Theirs\n")
+        #expect(MemoryStore.projects(in: model.memoryNotes).map(\.path) == [A.path, twin])
+        // Two notes wait: an edit of the first and a delete of the second. A list that changes
+        // only the first settles only it.
+        let first = model.memoryNotes[0]
+        let second = model.memoryNotes[1]
+        model.beginEditNote(first)
+        model.updateNoteEditor("Ours, edited")
+        model.commitNoteEditor()
+        model.deleteNote(second)
+        model.flushHeldAction()
+        #expect(model.supervisorPage.memory.saving == [first.id] && model.supervisorPage.memory.deleting == [second.id])
+        let edited = SupervisorNote(
+            id: notes[0].id, projectPath: A.path, text: "Ours, edited", createdAt: notes[0].createdAt, kind: .fact, scope: .project,
+            confirmedAt: Fixtures.now)
+        model.apply(.memoryNotes(notes: [edited] + notes.dropFirst(), more: 0))
+        #expect(model.supervisorPage.memory.saving.isEmpty && model.supervisorPage.memory.deleting == [second.id])
+        model.apply(.memoryNotes(notes: [edited, notes[2]], more: 0))
+        #expect(model.supervisorPage.memory.deleting.isEmpty)
+        #expect(sent.all.contains(.deleteSupervisorNote(projectPath: twin, id: second.id)))
     }
 
     @Test func theListsKeysMoveAndLeave() {

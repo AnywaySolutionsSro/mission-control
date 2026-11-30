@@ -87,21 +87,27 @@ struct SuggestionsFocusTests {
             .environment(\.terminalSurface, .preview))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        // Each wait ends as soon as what it waits for holds: under a busy main actor every
+        // resume queues, so a fixed count of sleeps outlasted the time limit.
+        try await Self.wait { window.firstResponder != nil }
+        // One long sleep each, not a run of short ones: the window's and the list's focus
+        // settle in, and a busy main actor queues one resume, not dozens.
+        try await Task.sleep(for: .milliseconds(500))
         model.showSuggestion(S.rg.id)
-        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(40)) }
+        try await Self.wait { model.suggestions.hasKeyboard }
+        try await Task.sleep(for: .milliseconds(800))
         #expect(model.suggestions.hasKeyboard, "the list holds the keyboard it was given")
         #expect(!model.rootTakesKeyboard || window.firstResponder != nil)
         model.blurToken += 1
-        for _ in 0..<50 where model.suggestions.hasKeyboard { try await Task.sleep(for: .milliseconds(40)) }
+        try await Self.wait { !model.suggestions.hasKeyboard }
         #expect(!model.suggestions.hasKeyboard, "the list let go when the window took the keyboard")
         #expect(window.firstResponder != nil)
 
         model.showSuggestion(S.npm.id)
-        for _ in 0..<50 where !model.suggestions.hasKeyboard { try await Task.sleep(for: .milliseconds(40)) }
+        try await Self.wait { model.suggestions.hasKeyboard }
         let blur = model.blurToken
         model.apply(.suggestions(items: [], more: 0, mutes: []))
-        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(40)) }
+        try await Self.wait { !model.suggestions.hasKeyboard && model.blurToken == blur + 1 }
         #expect(!model.suggestions.hasKeyboard)
         #expect(model.blurToken == blur + 1)
         #expect(window.firstResponder != nil)
@@ -201,9 +207,14 @@ struct SuggestionsFocusTests {
         let laptop = makeModel(signer: declining)
         laptop.apply(.suggestions(items: [S.macOS], more: 0, mutes: []))
         laptop.handleSuggestionKey(.act, in: laptop.suggestions)
-        for _ in 0..<100 where laptop.suggestions.softwareUpdateSentAt != nil { await Task.yield() }
+        try? await Self.wait { laptop.suggestions.softwareUpdateSentAt == nil }
         #expect(laptop.suggestions.softwareUpdateSentAt == nil, "a declined Touch ID prompt sent nothing")
         #expect(sent.all.count == 3)
+    }
+
+    /// Polls `condition` every 40 ms, at most 100 times, and returns as soon as it holds.
+    static func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(40)) }
     }
 
     @Test func progressReachesTheProjectPageToo() {

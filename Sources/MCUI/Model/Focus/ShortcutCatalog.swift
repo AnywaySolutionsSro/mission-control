@@ -190,13 +190,15 @@ public enum ShortcutCatalog {
     ]
 
     /// The Supervisor's rows the shortcut overlay lists: the threads' and cards' while a thread
-    /// is on screen, the board's while a page shows it, the memory view's while it shows.
-    static func assistant(thread: Bool, board: Bool, memory: Bool = false) -> [Shortcut] {
+    /// is on screen, the board's while a page shows it, the memory view's while it shows, and
+    /// the palette's ⌥↩ (the palette opens anywhere).
+    static func assistant(thread: Bool, board: Bool, memory: Bool = false, palette: Bool = false) -> [Shortcut] {
         assistant.filter { shortcut in
             switch shortcut.scope {
             case .thread, .proposalCard: thread
             case .board: board
             case .memory, .noteEditor: memory
+            case .palette: palette
             default: false
             }
         }

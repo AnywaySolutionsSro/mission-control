@@ -17,6 +17,8 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
         /// ⌘K only: one of the Supervisor's rows, or the typed text sent to the Supervisor as
         /// a question. The text is a message, never run as a command.
         case supervisor(SupervisorPaletteRows.Row), askSupervisor(String)
+        /// ⌘K only: the next step of the goals on screen, opened as the board's Return opens it.
+        case startStep(UUID)
     }
 
     public enum RewindKind: Equatable, Sendable {

@@ -76,7 +76,7 @@ See [Health and housekeeping](health-and-housekeeping.md#the-dashboard).
 
 ## The command palette
 
-⌘K opens the command palette in every area. Over a session it lists that session's commands first. Anywhere else it lists the supervisor's rows; type to find a session or a project to go to. When what you type matches nothing, the first row offers **Ask the Supervisor: …**, and ⌥Return sends what you typed to the supervisor. See [Asking from anywhere](project-page-and-supervisor.md#asking-from-anywhere).
+⌘K (or **Go › Command Palette…**) opens the command palette in every area. Over a session it lists that session's commands first. Anywhere else it lists the supervisor's rows; type to find a session or a project to go to. When what you type matches nothing, the first row offers **Ask the Supervisor: …**, and ⌥Return sends what you typed to the supervisor. See [Asking from anywhere](project-page-and-supervisor.md#asking-from-anywhere).
 
 ## The menu bar
 

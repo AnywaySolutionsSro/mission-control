@@ -15,6 +15,8 @@ public enum SupervisorContextTarget: Hashable, Sendable {
     case home
     /// The Supervisor page: its goals board, with the thread docked beside it.
     case supervisor
+    /// The Supervisor page's Memory tab: the notes it lists.
+    case memory
 }
 
 /// A one-tap question above the panel's composer, chosen by what the panel is about.

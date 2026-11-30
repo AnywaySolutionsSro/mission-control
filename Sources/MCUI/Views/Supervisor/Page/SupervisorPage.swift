@@ -37,8 +37,11 @@ struct SupervisorPageHeader: View {
 
     var body: some View {
         AreaHeader(model: model, title: "Supervisor") {
+            // One line at a laptop's width too: the title's column gives way, never the subtitle.
             Text(verbatim: Self.subtitle(model))
                 .foregroundStyle(Palette.textSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 

@@ -3,7 +3,7 @@ import MCProtocol
 
 /// The memory view's notes (spec §9, "Seeing and editing"): a client that opens it gets every
 /// note, the global ones first, then each listed project's, and the whole list again after any
-/// note changes. The list is read from the store each time; nothing is cached. A project the
+/// note changes (`pushNotes`, which every writer of a note calls). The list is read from the store each time; nothing is cached. A project the
 /// host no longer lists is left out, so the view never shows a note it could not delete.
 extension SupervisorService {
     /// The subscribers' key of the memory view's clients (no project path looks like it).
@@ -23,12 +23,12 @@ extension SupervisorService {
         return []
     }
 
-    /// `replies` answered a request that may have changed a note: when it succeeded (no
-    /// error), the memory view's clients get the notes again.
-    func notesChanged(_ replies: [ServerMessage]) async -> [ServerMessage] {
-        let failed = replies.contains { if case .error = $0 { true } else { false } }
-        if !failed { await pushMemory() }
-        return replies
+    /// A note changed (`pushNotes`): the memory view's clients get every note again, once the
+    /// projects are listed. Nothing is read when no view is open. Each push reads the store
+    /// after its last wait and sends at once, so a later push never carries an older list.
+    func schedulePushMemory() {
+        guard subscribers[Self.memoryKey]?.isEmpty == false else { return }
+        Task { await self.pushMemory() }
     }
 
     /// Sends every note to the memory view's clients; nothing to read when none is open.
