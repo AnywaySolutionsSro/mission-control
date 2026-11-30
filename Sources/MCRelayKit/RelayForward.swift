@@ -57,6 +57,7 @@ public enum RelayForward {
         let family = address == .loopbackV6 ? AF_INET6 : AF_INET
         // A socket that could not be made fails to connect below.
         let fd = socket(family, SOCK_STREAM, IPPROTO_TCP)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let networkPort = in_port_t(UInt16(port)).bigEndian

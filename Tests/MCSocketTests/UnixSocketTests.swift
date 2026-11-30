@@ -169,6 +169,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
         // closed listener still answers while another test's child is being spawned, because
         // `posix_spawn` holds a copy of every descriptor until the exec is done.
         let stale = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(stale >= 0)
         #expect(try SocketAddress(path: path).withSockaddr { Darwin.bind(stale, $0, $1) } == 0)
         close(stale)
         var info = stat()

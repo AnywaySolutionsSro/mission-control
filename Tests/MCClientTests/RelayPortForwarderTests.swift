@@ -274,12 +274,20 @@ struct RelayPortForwarderTests {
     }
 
     @Test func atMostMaxConnectionsPerForward() async throws {
-        let launcher = FakeConnectionLauncher()
+        // Each launch takes 20 ms, as on a busy machine where the accept thread waits for a
+        // processor. Connections must not outrun the listener's backlog meanwhile.
+        let launcher = FakeConnectionLauncher(during: { Thread.sleep(forTimeInterval: 0.02) })
         let forwarder = RelayPortForwarder(host: studio, launcher: launcher, probe: LoopbackPortProbe())
         let local = try forwarder.open(sessionPort(freeLoopbackPort()), identity: appKey)
+        // One connection at a time, each taken before the next: a burst would overflow the
+        // listener's backlog (16), and loopback resets a connect it has no room for.
         var clients: [Int32] = []
-        for _ in 0..<RelayPortForwarder.maxConnections { clients.append(connectLoopback(local)) }
-        #expect(waitUntil { launcher.launched.count == RelayPortForwarder.maxConnections })
+        for count in 1...RelayPortForwarder.maxConnections {
+            let client = connectLoopback(local)
+            try #require(client >= 0)
+            clients.append(client)
+            try #require(waitUntil { launcher.launched.count == count })
+        }
         // One more is accepted and closed at once, with no ssh.
         let extra = connectLoopback(local)
         #expect(readAll(extra) == "")
