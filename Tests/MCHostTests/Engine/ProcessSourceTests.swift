@@ -61,13 +61,14 @@ import Testing
         let runner = PortCommandRunner(ps: PortCommandRunner.ok(Self.tree), lsof: PortCommandRunner.ok(Self.listeners))
         let watcher = h.engine.makePortWatcher(runner: runner)
         let client = SentPorts()
-        await watcher.watch(id, client: UUID(), send: client.send)
+        let watching = UUID()
+        await watcher.watch(id, client: watching, send: client.send)
         #expect(await client.waitFor(1))
         #expect(client.all.first == .ports(
             sessionId: id, ports: [SessionPort(sessionId: id, port: 8976, processName: "node", address: .loopbackV4)]))
         // Only the agent's tree is asked about.
         #expect(runner.recorded.last?.args.contains("4242,4300") == true)
-        await watcher.unwatch(id, client: UUID())
+        await stopWatching(watcher, [watching])
     }
 
     @Test func healthCountsEachSessionsProcesses() async throws {

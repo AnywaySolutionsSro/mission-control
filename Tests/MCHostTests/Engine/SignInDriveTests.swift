@@ -90,7 +90,8 @@ import Testing
             signIns: { _, _, _ in found.withLock { $0 } },
             interval: .milliseconds(10))
         let client = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: client.send)
+        let id = UUID()
+        await watcher.watch("s-1", client: id, send: client.send)
         #expect(await client.waitFor(2))
         #expect(client.all.last == .signInLinks(sessionId: "s-1", links: found.withLock { $0 }))
         #expect(await eventually { scanner.scans.count >= 3 })
@@ -100,6 +101,8 @@ import Testing
         found.withLock { $0 = [] }
         #expect(await client.waitFor(4))
         #expect(Array(client.all.suffix(2)) == [.ports(sessionId: "s-1", ports: []), .signInLinks(sessionId: "s-1", links: [])])
+        await stopWatching(watcher, [id])
+        #expect(await eventually { await !watcher.isRunning })
     }
 }
 

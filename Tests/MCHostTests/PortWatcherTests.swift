@@ -70,6 +70,13 @@ private func port(_ number: Int, _ session: String = "s-1") -> SessionPort {
     SessionPort(sessionId: session, port: number, processName: "node", address: .loopbackV4)
 }
 
+/// Drops `clients`, so the watcher's loop ends at its next wake instead of rescanning for the
+/// rest of the run: a loop left behind keeps pooled threads busy in every later test (FLK23).
+func stopWatching(_ watcher: PortWatcher, _ clients: [UUID]) async {
+    for client in clients { await watcher.drop(client: client) }
+    #expect(await watcher.watchedSessions.isEmpty)
+}
+
 private func makeWatcher(
     _ scanner: FakePortScanner,
     sessions: Set<String> = ["s-1", "s-2"],
@@ -91,7 +98,8 @@ struct PortWatcherTests {
         scanner.set("s-1", [port(4321)])
         let watcher = makeWatcher(scanner)
         let client = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: client.send)
+        let id = UUID()
+        await watcher.watch("s-1", client: id, send: client.send)
         #expect(await client.waitFor(1))
         #expect(client.all == [.ports(sessionId: "s-1", ports: [port(4321)])])
         // Rescans with the same result say nothing.
@@ -100,6 +108,8 @@ struct PortWatcherTests {
         scanner.set("s-1", [port(4321), port(5173)])
         #expect(await client.waitFor(2))
         #expect(client.all.last == .ports(sessionId: "s-1", ports: [port(4321), port(5173)]))
+        await watcher.drop(client: id)
+        #expect(await eventually { await !watcher.isRunning })
     }
 
     @Test func aSecondWatcherGetsTheLastResultAtOnce() async {
@@ -107,26 +117,30 @@ struct PortWatcherTests {
         scanner.set("s-1", [port(3000)])
         let watcher = makeWatcher(scanner, interval: .seconds(60))
         let first = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: first.send)
+        let (one, two) = (UUID(), UUID())
+        await watcher.watch("s-1", client: one, send: first.send)
         #expect(await first.waitFor(1))
         let scansBefore = scanner.scans.count
         let second = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: second.send)
+        await watcher.watch("s-1", client: two, send: second.send)
         #expect(second.all == [.ports(sessionId: "s-1", ports: [port(3000)])])
         #expect(scanner.scans.count == scansBefore)
+        await stopWatching(watcher, [one, two])
     }
 
     @Test func everyWatcherHearsOfAChange() async {
         let scanner = FakePortScanner()
         let watcher = makeWatcher(scanner, interval: .seconds(60))
         let (a, b) = (SentPorts(), SentPorts())
-        await watcher.watch("s-1", client: UUID(), send: a.send)
+        let (one, two) = (UUID(), UUID())
+        await watcher.watch("s-1", client: one, send: a.send)
         #expect(await a.waitFor(1))
-        await watcher.watch("s-1", client: UUID(), send: b.send)
+        await watcher.watch("s-1", client: two, send: b.send)
         scanner.set("s-1", [port(8080)])
         await watcher.refresh("s-1")
         #expect(a.all.last == .ports(sessionId: "s-1", ports: [port(8080)]))
         #expect(b.all == [.ports(sessionId: "s-1", ports: []), .ports(sessionId: "s-1", ports: [port(8080)])])
+        await stopWatching(watcher, [one, two])
     }
 
     @Test func scansOfOneSessionNeverOverlap() async {
@@ -134,13 +148,15 @@ struct PortWatcherTests {
         scanner.hold()
         let watcher = makeWatcher(scanner, interval: .seconds(60))
         let client = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: client.send)
+        let id = UUID()
+        await watcher.watch("s-1", client: id, send: client.send)
         #expect(await eventually { scanner.scans.count == 1 })
         await watcher.refresh("s-1")
         await watcher.refresh("s-1")
         #expect(scanner.scans.count == 1)
         scanner.release()
         #expect(await client.waitFor(1))
+        await stopWatching(watcher, [id])
     }
 
     @Test func anUnwatchedSessionIsNotScannedOrReported() async {
@@ -180,15 +196,18 @@ struct PortWatcherTests {
         let logged = Mutex<[String]>([])
         let watcher = makeWatcher(scanner, interval: .seconds(60), log: { line in logged.withLock { $0.append(line) } })
         let client = SentPorts()
-        await watcher.watch("s-2", client: UUID(), send: client.send)
+        let (one, two) = (UUID(), UUID())
+        await watcher.watch("s-2", client: one, send: client.send)
         #expect(await client.waitFor(1))
         #expect(client.all == [.ports(sessionId: "s-2", ports: [])])
         #expect(logged.withLock { $0.first?.contains("session s-2 failed") } == true)
         // Without a log, a failure is still reported (and logged nowhere).
         let quiet = PortWatcher(scanner: scanner, resolve: { _ in "mc-s" })
         let other = SentPorts()
-        await quiet.watch("s-3", client: UUID(), send: other.send)
+        await quiet.watch("s-3", client: two, send: other.send)
         #expect(await other.waitFor(1))
+        await stopWatching(watcher, [one])
+        await stopWatching(quiet, [two])
     }
 
     @Test func aClientWatchesAtMostMaxSessions() async {
@@ -223,6 +242,7 @@ struct PortWatcherTests {
         await watcher.watch("s-2", client: a, send: SentPorts().send)
         await watcher.drop(client: a)
         #expect(await watcher.watchedSessions == ["s-1"])
+        await stopWatching(watcher, [b])
     }
 
     @Test func theLoopStopsWhenSleepingFails() async {
@@ -274,15 +294,17 @@ struct PortServingTests {
         let commands = PortCommandRunner(ps: PortCommandRunner.ok(""), lsof: PortCommandRunner.ok(""))
         let watcher = harness.engine.makePortWatcher(runner: commands)
         let live = SentPorts()
-        await watcher.watch("s-1", client: UUID(), send: live.send)
+        let (one, two) = (UUID(), UUID())
+        await watcher.watch("s-1", client: one, send: live.send)
         #expect(await live.waitFor(1))
         #expect(live.all == [.ports(sessionId: "s-1", ports: [])])
         #expect(harness.runner.calls.isEmpty)
         #expect(commands.recorded.isEmpty)
         let gone = SentPorts()
-        await watcher.watch("nope", client: UUID(), send: gone.send)
+        await watcher.watch("nope", client: two, send: gone.send)
         #expect(await gone.waitFor(1))
         #expect(await eventually { await !watcher.watchedSessions.contains("nope") })
+        await stopWatching(watcher, [one, two])
     }
 
 }
