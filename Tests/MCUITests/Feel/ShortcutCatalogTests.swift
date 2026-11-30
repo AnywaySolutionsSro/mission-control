@@ -22,8 +22,9 @@ struct ShortcutCatalogTests {
         case .transient where shortcut.id.hasPrefix("agents-"): .transient(.agents)
         case .transient:
             shortcut.intent == .pagePrevious || shortcut.intent == .pageNext ? .transient(.shortcuts) : .transient(.rewind)
-        // The Supervisor's keys are routed by `AssistantKeys` (checked below), not by focus.
-        case .thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor: .sidebar
+        // The Supervisor's keys are routed by `AssistantKeys`, the feed's by `SuggestionKey`
+        // (both checked below), not by focus.
+        case .thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor, .suggestions: .sidebar
         }
     }
 
@@ -56,7 +57,11 @@ struct ShortcutCatalogTests {
         for shortcut in ShortcutCatalog.all where assistant.contains(shortcut.scope) {
             #expect(AssistantKeys.intent(for: shortcut.keys, in: shortcut.scope) == shortcut.intent, "\(shortcut.id)")
         }
-        for shortcut in ShortcutCatalog.all where !assistant.contains(shortcut.scope) {
+        // The feed reads its own keys; Escape is its view's too.
+        for shortcut in ShortcutCatalog.all where shortcut.scope == .suggestions {
+            #expect(SuggestionKey(shortcut.keys)?.intent ?? (shortcut.keys == .escape ? .cancel : nil) == shortcut.intent, "\(shortcut.id)")
+        }
+        for shortcut in ShortcutCatalog.all where !assistant.contains(shortcut.scope) && shortcut.scope != .suggestions {
             // The press before the last one of a double press did nothing, just now.
             let lastEscape = shortcut.taps > 1 ? now - 0.1 : nil
             let routed = KeyRouter.intent(

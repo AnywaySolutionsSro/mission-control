@@ -111,6 +111,33 @@ extension AppModel {
         handleSuggestionKey(key, in: store)
     }
 
+    /// A swipe to the left: the row leaves at once with an Undo toast, and the dismissal (the
+    /// message its menu's Dismiss sends) goes when the toast does. A row the host no longer has
+    /// (one kept for its result) just leaves, as Dismiss does. Nothing while the link is down.
+    public func swipeDismissSuggestion(_ id: String, in store: SuggestionsStore) {
+        guard connection == .connected else { return }
+        guard store.holdDismiss(id) else { return suggestionKey(.dismiss, on: id, in: store) }
+        showUndoToast(
+            Self.suggestionDismissedMessage,
+            commit: { [weak self, weak store] in store.map { self?.sendSuggestionDismissal(id, from: $0) } },
+            undo: { [weak store] in store?.releaseDismiss(id) })
+    }
+
+    /// The toast went: sent now, or the row comes back when the Studio is out of reach.
+    func sendSuggestionDismissal(_ id: String, from store: SuggestionsStore) {
+        guard connection == .connected else {
+            store.releaseDismiss(id)
+            showToast(.error, Self.suggestionNotDismissedMessage)
+            return
+        }
+        if let message = store.commitDismiss(id) {
+            onSend(message)
+        }
+    }
+
+    static let suggestionDismissedMessage = "Suggestion dismissed"
+    static let suggestionNotDismissedMessage = "Not connected to the Studio: the suggestion was not dismissed."
+
     /// "Don't suggest this again" (the row's subject) or for its whole kind.
     public func muteSuggestion(_ row: SuggestionRowModel, wholeKind: Bool, in store: SuggestionsStore) {
         guard connection == .connected, let message = store.mute(row, wholeKind: wholeKind) else { return }

@@ -108,6 +108,9 @@ In the installed app, on the Studio and then on the MacBook where an item says s
 | 3.11 | (Z2) VoiceOver through SessionView | The reading order of its regions | Record the order; it follows the screen from top to bottom |
 | 3.12 | (Z2) The shortcut overlay by keys; ⌥⌘1…9 and ⌘] / ⌘[ from the composer and from the terminal | Scrolling and switching | The overlay scrolls by keys; each shortcut works from both places |
 | 3.13 | Open a session in a terminal and return (the e2e covers the host side) | The window and the session | The TUI resumes the conversation; Return closes it and the session takes input again |
+| 3.14 | (SWP1) On a trackpad, over Home's **Suggestions**, swipe a row right and left with two fingers, slowly past and short of a third of its width, and with a quick flick; do it with **Natural scrolling** on and then off | The row and the hint behind it | The row follows the fingers both ways; right shows the button's title and does what its click does (an **Update…** row only shows its command), left dismisses with **Undo**; short of the threshold it springs back; the trackpad taps once at the threshold; directions are the same with either setting |
+| 3.15 | (SWP1) Scroll the **Suggestions** list up and down with the pointer over rows, including a slightly diagonal scroll, and let it coast; then swipe a row and let the momentum run | The list and the rows | Vertical and diagonal scrolls scroll the list and never move a row; after a swipe, the list does not scroll or bounce with the swipe's momentum and stays usable for the next scroll |
+| 3.16 | (SWP1) Turn on **Reduce motion**, swipe a row short of the threshold; then hover a row and use VoiceOver's actions on it | The return, the tooltip, the actions | The row returns without the spring; the tooltip names both swipes and their keys; VoiceOver offers the button's action and **Dismiss** |
 
 ## 4. Supervisor live streaming
 

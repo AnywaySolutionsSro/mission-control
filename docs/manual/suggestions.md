@@ -2,12 +2,13 @@
 
 The supervisor keeps a quiet list of things you may want to do: outdated packages, agent and macOS updates, a nearly full disk, problems in the agents' setup, clean-up to review, its own ideas, news of the goals you follow, and the daily briefing. What it checks, and how often, is in [Suggestions it finds by itself](project-page-and-supervisor.md#suggestions-it-finds-by-itself).
 
-Nothing here acts by itself. Every update, every dismissal and every mute is your click or key.
+Nothing here acts by itself. Every update, every dismissal and every mute is your click, key or swipe.
 
 ## Where you see them
 
 - **Home** has a **Suggestions** card under **Usage**. It lists everything, urgent first, then soon, then the oldest. It shows at most 50; under them, "12 more, shown as you clear these" counts the rest. With nothing to suggest it says "Nothing to suggest right now."
 - **A project page** shows its own **Suggestions** above **Ideas**, only when it has any: problems in that project's agent setup. The project's ideas stay in **Ideas**.
+- **The Supervisor page** shows the same list as Home (see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page)).
 - **The sidebar** shows the number on **Home**, as a quiet count.
 
 A new suggestion only changes the count and the list. It never opens anything, never shows a sheet and never takes the keyboard from what you are typing.
@@ -32,6 +33,19 @@ A warning such as "Codex 0.180 is not supported by this Octopod" has no button.
 
 The **⋯** menu on each row has **Snooze for a Day**, **Snooze for a Week**, **Dismiss**, **Don't suggest this again** and **Don't suggest any …** (for example "Don't suggest any npm updates"). On an idea, **Don't suggest ideas for this project** replaces **Don't suggest this again**.
 
+## Swiping a row
+
+On a trackpad, swipe a row sideways with two fingers:
+
+- **To the right** does what the row's button does: **Open Idea** opens the idea, **Copy Command** copies, and **Update…** shows the command with **Run Update** and **Cancel**, exactly as a click would. A swipe never runs an update by itself. A row with no button, or whose button is hidden (a command shown, an update running or finished, **Copied**), doesn't move far to the right and does nothing.
+- **To the left** dismisses the row, the same as **Dismiss** in its **⋯** menu. The row leaves at once and "Suggestion dismissed" shows with **Undo**. **Undo** (or ⌘Z outside text fields) puts the row back. The dismissal goes to the Studio when the message closes. If the Studio can't be reached then, the row comes back and "Not connected to the Studio: the suggestion was not dismissed." says why. A finished update's row that the Studio no longer lists just leaves, with no **Undo**.
+
+The row follows your fingers. Behind it, the button's title (on the left) or **Dismiss** (on the right) shows in colour. Past about a third of the row's width the colour turns solid and the trackpad taps once: lifting your fingers then does it. A quick flick does it too. Lift before that, or swipe back, and the row springs back with nothing done.
+
+Only a clearly sideways swipe moves a row. Scrolling the list up and down works as usual, over the rows too. The swipe follows your fingers whichever **Natural scrolling** setting your Mac has. With **Reduce motion** on, the row returns without the spring. Without a connection to the Studio, rows don't swipe.
+
+Hovering over a row shows a tooltip with the swipes and their keys. VoiceOver offers the button's action and **Dismiss** on each row.
+
 ## Dismiss, snooze and mute
 
 - **Dismiss** hides the row. It comes back only when its facts change: a newer version, a different problem.
@@ -50,7 +64,7 @@ Click a row to give the list the keyboard. Then:
 | `j` / ↓ | Next row |
 | `k` / ↑ | Previous row |
 | Return | The row's button. On **Update…**, the first Return shows the command; the second runs it |
-| `d` | Dismiss |
+| `d` or ⌫ | Dismiss |
 | `s` | Snooze for a day |
 | `S` (⇧S) | Snooze for a week |
 | Escape | Put a shown command away; pressed again, leave the list |

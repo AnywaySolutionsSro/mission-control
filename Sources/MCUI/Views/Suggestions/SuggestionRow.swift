@@ -5,6 +5,10 @@ import SwiftUI
 /// Dismiss and "Don't suggest this again". An update first shows the exact command and what
 /// runs with it; only its second click (or Return) sends it. Its log then streams below in a
 /// box of fixed height, and the row ends with a result chip.
+///
+/// A two-finger swipe right does what the button does (`act`), and a swipe left dismisses
+/// the row with Undo (`AppModel.swipeDismissSuggestion`); the row follows the fingers over a
+/// hint of what the lift will do (`SwipeTracker`, `SwipeCatcher`).
 struct SuggestionRow: View {
     let model: AppModel
     let store: SuggestionsStore
@@ -12,10 +16,46 @@ struct SuggestionRow: View {
     let isSelected: Bool
     /// A click on the row: it takes the keyboard.
     let onTap: (String) -> Void
+    @State private var tracker: SwipeTracker
+    @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        model: AppModel, store: SuggestionsStore, row: SuggestionRowModel, isSelected: Bool,
+        onTap: @escaping (String) -> Void, tracker: SwipeTracker = SwipeTracker()
+    ) {
+        self.model = model
+        self.store = store
+        self.row = row
+        self.isSelected = isSelected
+        self.onTap = onTap
+        _tracker = State(initialValue: tracker)
+    }
 
     private var run: SuggestionRun? { store.runs[row.id] }
 
     var body: some View {
+        content
+            .offset(x: tracker.offset)
+            .background(alignment: .leading) {
+                if tracker.offset > 0, swipeOffers.open {
+                    SwipeHint(action: .open, title: row.actionTitle ?? "", width: tracker.offset, isArmed: tracker.armed == .open)
+                }
+            }
+            .background(alignment: .trailing) {
+                if tracker.offset < 0, swipeOffers.dismiss {
+                    SwipeHint(action: .dismiss, title: Self.dismissTitle, width: -tracker.offset, isArmed: tracker.armed == .dismiss)
+                }
+            }
+            .background(SwipeCatcher(receive: receive))
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { width = $0 })
+            .help(Self.swipeHelp(row))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityActions { accessibilityActions }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
                 Image(systemName: row.symbol)
@@ -51,8 +91,14 @@ struct SuggestionRow: View {
         .background(isSelected ? Palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The row's button and its menu's Dismiss, for VoiceOver.
+    @ViewBuilder private var accessibilityActions: some View {
+        if showsButton, let title = row.actionTitle {
+            Button(title, action: act)
+        }
+        Button(Self.dismissTitle, action: dismiss)
     }
 
     @ViewBuilder private var trailing: some View {
@@ -64,7 +110,7 @@ struct SuggestionRow: View {
             Chip(text: run.phase == .starting ? "Starting…" : "Updating…", tone: .accent, symbol: "arrow.triangle.2.circlepath")
         } else if store.copied == row.id {
             Chip(text: "Copied", tone: .success, symbol: "checkmark")
-        } else if let title = row.actionTitle, store.armed != row.id {
+        } else if showsButton, let title = row.actionTitle {
             Button(action: act) {
                 PillLabel(title: title, symbol: nil, key: nil)
             }
@@ -81,6 +127,47 @@ struct SuggestionRow: View {
     func act() {
         tap()
         model.actOnSuggestion(row.id, in: store)
+    }
+
+    /// The menu's Dismiss.
+    func dismiss() {
+        model.suggestionKey(.dismiss, on: row.id, in: store)
+    }
+
+    /// The button shows: the row has one, no update ran or runs on it, nothing was just
+    /// copied, and no command is shown.
+    var showsButton: Bool {
+        row.actionTitle != nil && run?.result == nil && run?.isActive != true && store.copied != row.id
+            && store.armed != row.id
+    }
+
+    /// A swipe offers only what a click could do now: the button while it shows, Dismiss
+    /// while the menu works; neither while the link is down.
+    var swipeOffers: SwipeOffers {
+        let connected = model.connection == .connected
+        return SwipeOffers(open: connected && showsButton, dismiss: connected)
+    }
+
+    /// One trackpad scroll event over the row: true when it was the row's swipe.
+    func receive(_ event: SwipeEvent) -> Bool {
+        tracker.receive(event, width: width, offers: swipeOffers, reduceMotion: reduceMotion, commit: swiped)
+    }
+
+    /// A committed swipe: right is the button, left is Dismiss with Undo.
+    func swiped(_ action: SwipeAction) {
+        switch action {
+        case .open: act()
+        case .dismiss: model.swipeDismissSuggestion(row.id, in: store)
+        }
+    }
+
+    static let dismissTitle = "Dismiss"
+
+    /// The row's tooltip: the swipes, with the keys that do the same.
+    static func swipeHelp(_ row: SuggestionRowModel) -> String {
+        let dismiss = "dismiss (" + SuggestionKey.hints(for: .dismissSuggestion) + ")"
+        guard let title = row.actionTitle else { return "Swipe left with two fingers to " + dismiss }
+        return "Swipe right with two fingers to " + title + " (" + SuggestionKey.hints(for: .actOnSuggestion) + "), left to " + dismiss
     }
 
     /// "npm · 10.8.1 → 10.9.0", the kind and then the detail.
