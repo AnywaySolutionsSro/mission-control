@@ -21,6 +21,9 @@ import Testing
         let t0 = h.clock.now
         let reset = t0.addingTimeInterval(4 * 86_400)
         await h.engine.limitsProbed(try Self.limits(66, resets: reset, at: t0), agent: .codex)
+        // A real early reset is marked first; the sign-out must take the mark with it.
+        await h.engine.limitsProbed(try Self.limits(30, resets: reset, at: t0.addingTimeInterval(1)), agent: .codex)
+        #expect(await h.engine.agentUsageReport().first?.windows.first?.resetEarlyAt != nil)
         await h.engine.limitsProbed(try Self.limits(50, resets: reset, at: t0), agent: .claude)
         #expect(await eventually { AgentUsageEngineTests.reports(reader).last?.count == 2 })
         // Codex is signed out: its windows go; Claude's stay.
@@ -36,6 +39,13 @@ import Testing
         let codex = await h.engine.agentUsageReport().first { $0.agent == .codex }
         #expect(codex?.windows.first?.usedPercent == 3)
         #expect(codex?.windows.first?.resetEarlyAt == nil)
+        #expect(await h.engine.agentUsageReport().first { $0.agent == .codex }?.windows.first?.resetEarlyAt == nil)
+        // Claude signed out: its windows and its subscription usage go too.
+        #expect(await h.engine.subscriptionUsage != nil)
+        h.cli.answer([Fake.claude, "auth", "status", "--json"], .ok(#"{"loggedIn":false}"#, status: 1))
+        _ = await h.engine.handle(.listAgents)
+        #expect(await h.engine.subscriptionUsage == nil)
+        #expect(await h.engine.agentUsageReport().map(\.agent) == [.codex])
         // Nothing held: nothing to forget, nothing said.
         let count = AgentUsageEngineTests.reports(reader).count
         await h.engine.forgetUsage(of: .unknown)
