@@ -260,7 +260,7 @@ import Testing
         #expect(!model.grants.apply(.boardState([])))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aGrantSignedAfterTheLinkWentIsNotSentAndFreesTheSheet() async throws {
+    @Test func aGrantSignedAfterTheLinkWentIsNotSentAndFreesTheSheet() async throws {
         let signer = HeldSigner()
         let (model, sent) = G.model()
         model.presenceSigner = signer

@@ -22,13 +22,19 @@ extension ProposalStore {
     /// first, at most `maxRead` records looked at.
     func grantActedSessions() throws -> [String] {
         try read("state = 'done' AND done_by LIKE '{\"grant\"%'", [], limit: Self.maxRead).compactMap { record in
-            guard case .grant? = record.proposal.doneBy else { return nil }
-            switch record.proposal.action {
-            case .replyToSession(let sessionId, _), .sessionControl(let sessionId, _, _):
-                return sessionId.utf8.count <= Self.maxSessionIdBytes ? sessionId : nil
-            default:
-                return nil
-            }
+            // The filter already asks for a grant; the actor is checked again as it reads.
+            guard case .grant? = record.proposal.doneBy, let sessionId = Self.session(of: record.proposal.action),
+                  sessionId.utf8.count <= Self.maxSessionIdBytes
+            else { return nil }
+            return sessionId
+        }
+    }
+
+    /// The session `action` messages or controls; nil for any other action.
+    static func session(of action: ThreadAction) -> String? {
+        switch action {
+        case .replyToSession(let sessionId, _), .sessionControl(let sessionId, _, _): sessionId
+        default: nil
         }
     }
 

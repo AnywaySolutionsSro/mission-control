@@ -146,6 +146,28 @@ import Testing
         #expect(try proposals.startedBriefs(thread: nil).map(\.sessionId) == ["s-good"])
     }
 
+    /// The sessions a grant acted on: its replies and controls, never a user's, never another
+    /// action, and never a session id longer than any the host makes.
+    @Test func aGrantActedOnlyOnTheSessionsItMessagedOrControlledWithinTheIdBound() throws {
+        let (proposals, _) = try store()
+        let grant = UUID()
+        let long = String(repeating: "x", count: ProposalStore.maxSessionIdBytes + 1)
+        let records: [(ThreadAction, SupervisorProposal.Actor)] = [
+            (.replyToSession(sessionId: "s-reply", text: "Carry on"), .grant(grant)),
+            (.sessionControl(sessionId: "s-control", control: .interrupt, reason: "Stuck"), .grant(grant)),
+            (.replyToSession(sessionId: long, text: "Carry on"), .grant(grant)),
+            (.replyToSession(sessionId: "s-user", text: "Carry on"), .user),
+            (.savePlan(Self.draft), .grant(grant)),
+        ]
+        for (n, (action, actor)) in records.enumerated() {
+            let proposal = Self.proposal(action)
+            try proposals.insert(proposal, thread: "/p/demo", at: Self.at.addingTimeInterval(Double(n)))
+            #expect(try proposals.settle(proposal.id, to: .done, doneBy: actor, at: Self.at) != nil)
+        }
+        #expect(try proposals.grantActedSessions() == ["s-control", "s-reply"])
+        #expect(ProposalStore.session(of: .savePlan(Self.draft)) == nil)
+    }
+
 
     @Test func aRevisionOverItsSizeIsRefusedBeforeAnythingIsWritten() throws {
         let (proposals, _) = try store()

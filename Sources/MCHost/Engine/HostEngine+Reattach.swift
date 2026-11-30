@@ -230,7 +230,9 @@ extension HostEngine {
         }
     }
 
-    private func stopWaitingForCollection(_ sessionId: String, waiter: UUID) {
+    /// The wait `waiter` gives up: the collection's limit ran out. A timer that fires after
+    /// the collection ended (its waiters already woken) finds no waiter and does nothing.
+    func stopWaitingForCollection(_ sessionId: String, waiter: UUID) {
         guard let done = drive.collectWaiters[sessionId]?.removeValue(forKey: waiter) else { return }
         log("host: the journal of session \(sessionId) is still being read; the wait for it ends")
         done.resume(returning: false)

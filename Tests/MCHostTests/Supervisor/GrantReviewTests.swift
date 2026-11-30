@@ -72,6 +72,28 @@ import Testing
         #expect(await !engine.grantStartMayLaunch(start(grant)))
     }
 
+    /// A grant's first prompt is sent only marked as the Supervisor's: a mark the store cannot
+    /// keep ends the start before any agent is launched.
+    @Test func aGrantsStartWhoseMarkCannotBeKeptIsNeverLaunched() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, _, agents) = try T.grantEngine(harness, drivers: DriveScripts.drivers)
+        let draft = try #require(GrantDraft(scope: T.sessions, projectPath: harness.projectPath, durationSeconds: 3_600))
+        #expect(await engine.handle(.giveGrant(draft: draft)) == [])
+        let grant = try #require(try GrantStore(store: harness.store).live(now: harness.clock.now).first).id
+        try harness.store.rawDatabase.execute("DROP TABLE IF EXISTS timeline_authors")
+        try harness.store.rawDatabase.execute("CREATE TABLE timeline_authors (x TEXT)")
+        let reply = await engine.startSession(HostEngine.NewSession(
+            projectPath: harness.projectPath, prompt: "Add the missing test", mode: .plan, agent: .claude, model: nil, effort: nil,
+            isolation: .sameCheckout, origin: nil, title: nil, grant: grant))
+        guard case .error(let text)? = reply.first, reply.count == 1 else {
+            Issue.record("the start was not refused: \(reply)")
+            return
+        }
+        #expect(text.hasPrefix(HostEngine.startFailed))
+        #expect(agents.specs.isEmpty && agents.transports.isEmpty)
+    }
+
     // MARK: I1, Minor 7: exactly these requests, per kind
 
     /// The request each action is under a grant, written out for every case.

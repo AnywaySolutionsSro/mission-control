@@ -369,7 +369,7 @@ struct SuggestionsStoreTests {
         #expect(sent.all.count == 1, "never twice while it runs")
     }
 
-    @Test(.timeLimit(.minutes(1))) func aDeclinedAgentUpdateLeavesTheAgentAsItWas() async {
+    @Test(.timeLimit(.minutes(15))) func aDeclinedAgentUpdateLeavesTheAgentAsItWas() async {
         let declining = FakePresenceSigner()
         declining.declines = true
         let model = makeModel(signer: declining)

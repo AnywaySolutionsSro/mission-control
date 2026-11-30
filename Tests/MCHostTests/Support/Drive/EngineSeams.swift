@@ -42,6 +42,16 @@ extension HostEngine {
         drive.collecting.insert(sessionId)
     }
 
+    /// Whether the session's journal is being collected.
+    func isCollecting(_ sessionId: String) -> Bool {
+        drive.collecting.contains(sessionId)
+    }
+
+    /// The driver generation whose end finishes the session's collection, as its spawn sets it.
+    func useCollector(_ sessionId: String, generation: Int) {
+        drive.collectors[sessionId] = generation
+    }
+
     /// Whether only a broker speaks for the session: housekeeping keeps its folder.
     func isBrokerOnly(_ sessionId: String) -> Bool {
         drive.brokerOnly.contains(sessionId)
