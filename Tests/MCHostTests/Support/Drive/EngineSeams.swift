@@ -32,6 +32,26 @@ extension HostEngine {
         drive.agentModes[sessionId]
     }
 
+    /// How many requests a restore's replay showed that wait for it to settle.
+    func replayedCount(_ sessionId: String) -> Int {
+        drive.replayed[sessionId]?.count ?? 0
+    }
+
+    /// The session's journal is being collected, as `collect` marks it at its start.
+    func markCollecting(_ sessionId: String) {
+        drive.collecting.insert(sessionId)
+    }
+
+    /// Whether only a broker speaks for the session: housekeeping keeps its folder.
+    func isBrokerOnly(_ sessionId: String) -> Bool {
+        drive.brokerOnly.contains(sessionId)
+    }
+
+    /// How many callers wait for the session's collection.
+    func collectWaiterCount(_ sessionId: String) -> Int {
+        drive.collectWaiters[sessionId]?.count ?? 0
+    }
+
     /// A session request whose body fails as an agent does.
     func failing(_ sessionId: String, with failure: AgentFailure) async -> [ServerMessage] {
         await withSession(sessionId) { _ in throw failure }

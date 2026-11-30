@@ -38,8 +38,10 @@ extension HostEngine {
     /// list. A retry while the check is not stuck, or within `lingeringRetryPause` of the last
     /// listing, lists nothing and gets the state alone.
     func retryLingeringCheck() async -> [ServerMessage] {
-        let recent = lingering.listedAt.map { clock().timeIntervalSince($0) < Self.lingeringRetryPause } ?? false
-        guard lingering.stuck, !recent else { return [.lingeringCheckFailed(lingering.stuck)] }
+        // Stuck means listings were tried (`listingFailed`), so the last one has a time.
+        guard lingering.stuck, let last = lingering.listedAt, clock().timeIntervalSince(last) >= Self.lingeringRetryPause else {
+            return [.lingeringCheckFailed(lingering.stuck)]
+        }
         await listLingeringTerminals()
         return [.lingeringCheckFailed(lingering.stuck), .lingeringSessions(lingeringList())]
     }

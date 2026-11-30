@@ -277,4 +277,169 @@ struct ReattachApprovalTests {
         // A live request: its card is pushed.
         #expect(await eventually { rig.poster.posted.count == posted + 1 })
     }
+
+    // MARK: While the restore settles
+
+    /// A first host's session whose agent asked r1, pending; a second host restores it, and
+    /// `asked` runs on that host's engine while it waits for the agent's open requests.
+    private func restartActing(
+        _ rig: DurableRig, while asked: @escaping @Sendable (HostEngine, DecisionRecord, String) async -> Void
+    ) async throws -> (DurableRig.Host, DecisionRecord, String) {
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let one = try #require(rig.agents.last(of: id))
+        one.setRequests(open: [r1])
+        one.emit(.turnStarted(id: "t"))
+        one.emit(.approval(Asked.tool()))
+        #expect(await eventually { rig.pendingDecisions().count == 1 })
+        let pending = try #require(rig.pendingDecisions().first)
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready), .turnStarted(id: "t"), .approval(Asked.tool())]
+            stub.setRequests(open: [AgentRequestID(raw: "r1")])
+            stub.whileAskedForOpenRequests = {
+                guard let engine = rig.latest.withLock({ $0 }) else { return }
+                await asked(engine, pending, id)
+            }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        return (try await rig.host(), pending, id)
+    }
+
+    @Test func aRequestHeldMeanwhileUnderAnotherDecisionGivesWayToItsStoredOne() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let (second, pending, id) = try await restartActing(rig) { engine, _, id in
+            _ = await engine.hold(Asked.tool(), as: UUID(), for: id)
+        }
+        // The card the user had holds the request again; the other decision lets go of it.
+        #expect(rig.pendingDecisions().map(\.id) == [pending.id])
+        let two = try #require(rig.agents.last(of: id))
+        #expect(await second.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil)) == [])
+        #expect(two.answers.map(\.0) == [r1])
+        #expect(two.answers.first?.1 == .allow(scope: .once, switchMode: nil))
+    }
+
+    @Test func aRestoredRequestThatCannotBeHeldIsDenied() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        // Its stored decision already holds another request: it never names a second one.
+        let (_, _, id) = try await restartActing(rig) { engine, pending, id in
+            _ = await engine.hold(Asked.tool(id: "r9"), as: pending.id, for: id)
+        }
+        let two = try #require(rig.agents.last(of: id))
+        #expect(await eventually { two.answers.count == 1 })
+        #expect(two.answers.first?.0 == r1)
+        #expect(two.answers.first?.1 == .deny(message: HostEngine.notHeldDenial))
+        #expect(rig.lines.contains("could not be held, so it is denied"))
+    }
+
+    @Test func aSessionRemovedWhileItsRestoreSettlesHoldsNothing() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let store = rig.store
+        let (_, pending, id) = try await restartActing(rig) { _, _, id in
+            try? store.removeSession(id: id)
+        }
+        let two = try #require(rig.agents.last(of: id))
+        #expect(two.answers.isEmpty)
+        #expect(try rig.store.decision(id: pending.id)?.status != .pending)
+        #expect(rig.pendingDecisions().isEmpty)
+    }
+
+    @Test func aDriverThatCannotCountItsReplayIsSettledAtOnceAndALateRequestIsAskedLive() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let late = Asked.tool(id: "r7")
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready)]
+            stub.setRequests(open: [late.id])
+            stub.whileAskedForOpenRequests = {
+                stub.emit(.approval(late))
+                // The gate is shut while the restore settles: the request waits for it.
+                _ = await eventually { await rig.latest.withLock { $0 }?.replayedCount(id) == 1 }
+            }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let posted = rig.poster.posted.count
+        _ = try await rig.host(runtime: rig.uncountedRuntime)
+        // Asked as a live request once the gate opened: a card, and its push.
+        #expect(rig.pendingDecisions().count == 1)
+        #expect(rig.status(id) == .waitingOnMe)
+        #expect(await eventually { rig.poster.posted.count == posted + 1 })
+    }
+
+    @Test func aLateRequestOfASessionRemovedMeanwhileIsNotAsked() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let late = Asked.tool(id: "r7")
+        let store = rig.store
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready)]
+            stub.setRequests(open: [late.id])
+            stub.whileAskedForOpenRequests = {
+                stub.emit(.approval(late))
+                _ = await eventually { await rig.latest.withLock { $0 }?.replayedCount(id) == 1 }
+                try? store.removeSession(id: id)
+            }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let posted = rig.poster.posted.count
+        _ = try await rig.host(runtime: rig.uncountedRuntime)
+        #expect(rig.pendingDecisions().isEmpty)
+        #expect(rig.poster.posted.count == posted)
+    }
+
+    @Test func aReplayKeepsABoundedNumberOfRequests() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        for index in 0...HostEngine.maxReplayedRequests {
+            await host.engine.replayedRequest(Asked.tool(id: "r\(index)"), of: "s")
+        }
+        #expect(await host.engine.replayedCount("s") == HostEngine.maxReplayedRequests)
+        #expect(rig.lines.contains("a replayed request of session s was not kept: too many"))
+        // One sent again under a kept id replaces it, and is kept.
+        await host.engine.replayedRequest(Asked.tool(id: "r0"), of: "s")
+        #expect(await host.engine.replayedCount("s") == HostEngine.maxReplayedRequests)
+    }
+
+    @Test func aDeniedDecisionThatNoLongerFitsIsRefusedWithItsReason() {
+        let request = Asked.tool()
+        let denied = DecisionRecord(
+            id: UUID(), sessionId: "s", requestId: "x", toolName: "Bash", headline: "h",
+            detail: ApprovalBroker.shown(request).detail, status: .denied, decidedBy: .user, reason: "not now",
+            createdAt: Date(timeIntervalSince1970: 1), decidedAt: Date(timeIntervalSince1970: 2))
+        #expect(HostEngine.redelivery(of: denied, for: Asked.bash("rm -rf /")) == .deny(message: "not now"))
+    }
+
+    @Test func aStoreThatCannotListDecisionsDuringARestoreAnswersNothingItCannotShow() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let one = try #require(rig.agents.last(of: id))
+        one.setRequests(open: [r1])
+        one.emit(.approval(Asked.tool()))
+        #expect(await eventually { rig.pendingDecisions().count == 1 })
+        let store = rig.store
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready), .approval(Asked.tool())]
+            stub.setRequests(open: [AgentRequestID(raw: "r1")])
+            // The decisions cannot be read from the moment the agent is attached.
+            stub.onAttach = { try? store.rawDatabase.execute("ALTER TABLE decisions RENAME TO gone") }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        _ = try await rig.host()
+        let two = try #require(rig.agents.last(of: id))
+        // Nothing can be shown or recorded: the request is denied, never left without a card.
+        #expect(await eventually { two.answers.count == 1 })
+        guard case .deny? = two.answers.first?.1 else {
+            Issue.record("not denied: \(two.answers)")
+            return
+        }
+    }
 }

@@ -13,6 +13,8 @@ extension HostEngine {
     /// The content a start of a proposal's brief carries, as the host stored it: the brief (or
     /// the revision it names), and for a batch the ticked rows' briefs in the signed order.
     struct StoredBriefStart: Sendable {
+        /// The proposal the start names.
+        let proposalId: UUID
         let brief: SessionBrief
         let batch: (rows: [Int], briefs: [SessionBrief])?
     }
@@ -33,17 +35,16 @@ extension HostEngine {
                 guard let brief = try supervisor.storedBrief(id, index: index, revision: origin.revision) else {
                     return .failure(ToolRefusal(SupervisorService.unknownProposal))
                 }
-                return .success(StoredBriefStart(brief: brief, batch: nil))
+                return .success(StoredBriefStart(proposalId: id, brief: brief, batch: nil))
             }
             guard origin.revision == nil, (1...BoardLimits.batch).contains(rows.count), Set(rows).count == rows.count,
-                  rows.contains(index) else { return .failure(ToolRefusal(Self.badBatch)) }
+                  let own = rows.firstIndex(of: index) else { return .failure(ToolRefusal(Self.badBatch)) }
             var briefs: [SessionBrief] = []
             for row in rows {
                 guard let brief = try supervisor.storedBrief(id, index: row) else { return .failure(ToolRefusal(Self.badBatch)) }
                 briefs.append(brief)
             }
-            guard let own = zip(rows, briefs).first(where: { $0.0 == index })?.1 else { return .failure(ToolRefusal(Self.badBatch)) }
-            return .success(StoredBriefStart(brief: own, batch: (rows, briefs)))
+            return .success(StoredBriefStart(proposalId: id, brief: briefs[own], batch: (rows, briefs)))
         } catch {
             log("host: cannot read a brief's stored content: \(error)")
             return .failure(ToolRefusal(HostErrorText.storeFailure))

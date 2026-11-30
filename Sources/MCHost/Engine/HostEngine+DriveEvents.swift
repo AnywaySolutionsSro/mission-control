@@ -127,8 +127,9 @@ extension HostEngine {
         let items = drive.timelines[sessionId, default: LiveTimeline()].apply(event, at: clock())
         if isDelta, items.isEmpty { scheduleFlush(of: sessionId) }
         // What a restore's replay shows: its history is cut where these begin (`mergeHistory`).
-        if drive.gate.suppressesSideEffects(sessionId), drive.attachHistory[sessionId] != nil {
-            drive.replayedIds[sessionId, default: []].formUnion(items.map(\.id))
+        // Ids are kept only while a held history waits for them (`holdHistory` starts both).
+        if drive.gate.suppressesSideEffects(sessionId) {
+            drive.replayedIds[sessionId]?.formUnion(items.map(\.id))
         }
         await store(items, of: sessionId)
     }
@@ -297,14 +298,6 @@ extension HostEngine {
         clearSignIn(of: session.agent)
         await lifecycle?.inventory.setLoggedIn(session.agent, true)
         await announceLifecycle(of: storedSessions(of: session.agent).map(\.id))
-    }
-
-    // MARK: - Test hooks
-
-    var backgroundTaskCount: Int { backgroundTasks.count }
-
-    func flaggedSession(_ id: String) -> SessionInfo? {
-        (try? session(id)).map(flagged)
     }
 }
 

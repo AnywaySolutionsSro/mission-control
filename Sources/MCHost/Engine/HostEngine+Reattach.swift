@@ -198,13 +198,8 @@ extension HostEngine {
         await collected(session.id)
     }
 
-    // Test hook: how many callers wait for the session's collection.
-    func collectWaiterCount(_ sessionId: String) -> Int {
-        drive.collectWaiters[sessionId]?.count ?? 0
-    }
-
-    /// Returns once the session's collection under way has ended.
-    private func collected(_ sessionId: String) async {
+    /// Returns once the session's collection under way has ended; at once when none is.
+    func collected(_ sessionId: String) async {
         await withCheckedContinuation { done in
             if drive.collecting.contains(sessionId) {
                 drive.collectWaiters[sessionId, default: []].append(done)

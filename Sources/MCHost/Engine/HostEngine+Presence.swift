@@ -94,10 +94,11 @@ extension HostEngine {
     /// start names, or for a batch the ordered list of its ticked briefs. Content that cannot be
     /// found throws its refusal: the request is refused outright, from any connection.
     private func briefStatement(_ origin: StartOrigin) throws -> PresenceStatement {
-        let (id, index) = (origin.proposalId ?? UUID(), origin.briefIndex ?? 0)
         let stored = try storedBriefStart(origin).get()
-        guard let batch = stored.batch else { return .startBrief(proposalId: id, brief: index, content: stored.brief) }
-        return .startBriefs(proposalId: id, rows: batch.rows, contents: batch.briefs)
+        guard let batch = stored.batch else {
+            return .startBrief(proposalId: stored.proposalId, brief: origin.briefIndex ?? 0, content: stored.brief)
+        }
+        return .startBriefs(proposalId: stored.proposalId, rows: batch.rows, contents: batch.briefs)
     }
 
     /// What one proof may be used for once: a batch's proof once per row it starts.
