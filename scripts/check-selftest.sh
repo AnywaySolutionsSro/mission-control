@@ -20,8 +20,11 @@ wait
 EOF
 chmod +x "$WORK/coverage.sh"
 
+check=""
 fail() {
     echo "check-selftest: FAILED, $1" >&2
+    # A check that did not stop is stopped here, so nothing of it is left either.
+    [[ -z "$check" ]] || kill -KILL -- "-$check" 2>/dev/null || true
     exit 1
 }
 
@@ -40,12 +43,15 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # One stop: starts check.sh with the stand-in, sends `signal` once the stand-in's grandchild
 # runs, and checks the exit status and that nothing it started is left.
 stop_with() {
-    local signal="$1" expected="$2" marker check status pid
+    local signal="$1" expected="$2" marker status pid
     marker="check-selftest-$RANDOM$RANDOM"
     rm -f "$WORK"/*.pid
-    # Job control gives the check a group of its own, and keeps INT deliverable to it.
+    # Job control gives the check a group of its own. INT is set back to its default first:
+    # a gate started in the background (check-slot.sh from a script) inherits INT ignored,
+    # and bash cannot trap a signal that was ignored when it started.
     set -m
     WORK="$WORK" MC_CHECK_BUILD=true MC_CHECK_COVERAGE="$WORK/coverage.sh" SNAPSHOT_ARTIFACTS="$WORK" \
+        python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
         bash scripts/check.sh "$marker" >/dev/null 2>&1 &
     check=$!
     set +m
