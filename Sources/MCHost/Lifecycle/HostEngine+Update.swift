@@ -53,7 +53,7 @@ extension HostEngine {
         for session in storedSessions(of: .claude) where await lifecycleState(of: session).restartAvailable {
             // Only a live agent is restarted, and only between turns; the others start on
             // the installed build when they are next used.
-            guard registry.session(session.id) != nil else { continue }
+            guard liveDriver(session.id) != nil else { continue }
             guard isSettled(session) else {
                 waiting += 1
                 continue
@@ -87,7 +87,7 @@ extension HostEngine {
         }
         await refreshInventory(lifecycle)
         var resumed = 0
-        for session in codexSessions where registry.session(session.id) != nil {
+        for session in codexSessions where liveDriver(session.id) != nil {
             if await restartSession(session.id, lifecycle).isEmpty { resumed += 1 }
         }
         let version = await lifecycle.inventory.probe(.codex)?.version?.description ?? "the new version"
