@@ -6,12 +6,13 @@ import MCProtocol
 /// `SessionBriefCheck` against the project's board and the agents' catalogs, and the result is
 /// a card; only the user's click starts a session, through the ordinary `startSession`.
 ///
-/// The chat registry does not offer them yet (`isOffered`): v1's `propose_session`
-/// (`ProposalTools`) stays the one the chat calls, with its working Start session card.
+/// The chat registry offers them (`isOffered`): the client draws the brief and batch cards.
+/// This `propose_session` replaces v1's tool of that name (`ProposalTools.tools(delegation:)`)
+/// and still takes an open idea's id. A wake is offered `propose_session` alone, and only for
+/// the next step of a goal the user follows (`wakeRefusal`); a briefing is offered neither.
 enum DelegationTools {
-    /// Whether the chat registry offers these tools. Off until the brief and batch cards and
-    /// the board and catalog reads are wired (A5, A6). Turning it on also removes v1's
-    /// `propose_session` from `ProposalTools.all`, which has the same name.
+    /// Whether the chat registry offers these tools. Turning it off brings v1's
+    /// `propose_session` back.
     static let isOffered = true
 
     static let proposeSession = SessionProposal.tool

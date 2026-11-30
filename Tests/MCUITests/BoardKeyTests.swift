@@ -119,13 +119,15 @@ struct BoardKeyTests {
         model.takeBoard(row: A.goalId)
         _ = model.boardKey(.return)
         #expect(A.sentWithoutBoard(sent).count == 1)
-        // A global goal's step asks in the panel's thread.
-        let global = GoalWithSteps(goal: A.goal("Tidy", id: Fixtures.id(901), project: nil), steps: [A.step(7, goal: Fixtures.id(901))])
+        // A step of a goal of another project than the page's asks nothing.
+        let other = GoalWithSteps(goal: A.goal("Tidy", id: Fixtures.id(901), project: nil), steps: [A.step(7, goal: Fixtures.id(901))])
         model.board.projectPath = nil
-        model.apply(.goalUpdated(global))
-        model.takeBoard(row: global.steps[0].id)
+        model.apply(.goalUpdated(other))
+        model.takeBoard(row: other.steps[0].id)
         _ = model.boardKey(.return)
-        #expect(A.sentWithoutBoard(sent).last == .sendSupervisorMessage(text: "Write the brief for step 1", context: nil))
+        #expect(A.sentWithoutBoard(sent).count == 1)
+        // The page's own draft is left as it is.
+        #expect(model.projectPage?.draft.isEmpty == true)
     }
 
     @Test func theBoardsKeysMoveEditFollowAndRemove() throws {
@@ -148,11 +150,23 @@ struct BoardKeyTests {
         model.cancelGoalEditor()
         model.board.select(A.goalId)
         _ = model.boardKey(.character("x"))
+        // ⌫ on a step does nothing; on a goal it hides it behind an Undo toast, sent when it goes.
+        model.board.select(A.plan.steps[1].id)
         _ = model.boardKey(.delete)
+        #expect(model.board.hidden.isEmpty)
+        model.board.select(A.goalId)
+        _ = model.boardKey(.delete)
+        #expect(model.board.shownGoals.isEmpty && model.toast?.canUndo == true)
         #expect(A.sentWithoutBoard(sent) == [
             .setStep(id: A.plan.steps[0].id, status: .todo), .followGoal(id: A.goalId, on: true),
-            .saveGoal(A.goal(follows: true, status: .done)), .removeGoal(id: A.goalId),
+            .saveGoal(A.goal(follows: true, status: .done)),
         ])
+        model.undoToast()
+        #expect(model.board.shownGoals.count == 1)
+        model.board.select(A.goalId)
+        _ = model.boardKey(.delete)
+        model.flushHeldAction()
+        #expect(A.sentWithoutBoard(sent).last == .removeGoal(id: A.goalId) && model.board.hidden.isEmpty)
         // Escape leaves the board; a fresh board's first k is its last row.
         model.takeBoard()
         let blur = model.blurToken
@@ -259,5 +273,79 @@ struct ThreadCardKeyWindowTests {
         let editor = try await editor(in: window)
         editor.keyDown(with: Self.optionArrow(126, in: window))
         #expect(model.assistantCards.focused == A.record(message).id)
+    }
+}
+
+/// The A6 client review: a plan card of an existing goal reads that goal first; a card that
+/// has the keyboard walks on with ⌥↑ / ⌥↓ and lets go when it loses it; Escape goes back to
+/// where the card was reached from.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct CardReviewTests {
+    typealias A = AssistantFixtures
+
+    @Test func aPlanForAGoalTheBoardLacksWaitsForThatGoalInThePanel() async throws {
+        let model = Models.supervisorPanel(thread: [])
+        model.apply(hostFeatures: [.supervisorAssistant, .assistantEdits])
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        let draft = PlanDraft(goalId: A.goalId, goalTitle: "Ship the Supervisor brain", projectPath: A.path,
+                              steps: [DraftStep(stepId: A.plan.steps[3].id, title: "SessionBrain", workflow: .implement)], baseRevision: 3)
+        let message = A.message(70, .savePlan(draft), project: ThreadMessage.globalThread)
+        model.apply(.threadMessage(message))
+        model.apply(.proposalUpdated(A.record(message)))
+        guard case .plan(let waiting)? = model.assistantCard(messageId: message.id, action: message.action) else {
+            Issue.record("expected a plan card")
+            return
+        }
+        // No board yet: the removals cannot be shown, so Save does nothing and the card says why.
+        #expect(!waiting.knowsCurrent && waiting.removed.isEmpty && !model.canAct(.plan(waiting), id: A.record(message).id))
+        model.actOnCard(A.record(message).id)
+        #expect(!sent.all.contains(.actOnProposal(id: A.record(message).id)))
+        // Drawn, the card asks for the board; once its goal is there, Save works and shows the removals.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AssistantCard(model: model, messageId: message.id, kind: .plan(waiting), surface: .panel))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        while !sent.all.contains(.openBoard) { try await Task.sleep(for: .milliseconds(10)) }
+        model.apply(.boardState([A.plan]))
+        guard case .plan(let known)? = model.assistantCard(messageId: message.id, action: message.action) else { return }
+        #expect(known.knowsCurrent && known.removed.count == 4 && model.canAct(.plan(known), id: A.record(message).id))
+        model.actOnCard(A.record(message).id)
+        #expect(sent.all.last == .actOnProposal(id: A.record(message).id))
+        window.contentView = nil
+        while !sent.all.contains(.closeBoard) { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func aFocusedCardWalksOnAndLetsGo() {
+        let first = A.message(71, .savePlan(SupervisorCardTests.longPlan(steps: 2)))
+        let second = A.message(72, .savePlan(SupervisorCardTests.longPlan(steps: 2)))
+        let (model, _) = A.page([first, second])
+        let up = BoardKeyTests.optionUp
+        let down = BoardKeyTests.optionDown
+        _ = model.threadKey(up, on: .project)
+        // The card has the keyboard: its own key handler walks on.
+        #expect(model.cardKey(up) && model.assistantCards.focused == A.record(first).id)
+        #expect(model.cardKey(down) && model.assistantCards.focused == A.record(second).id)
+        let token = model.projectPage?.composerFocusToken ?? 0
+        #expect(model.cardKey(down) && model.assistantCards.focused == nil && model.projectPage?.composerFocusToken == token + 1)
+        // A card that loses the keyboard to a click elsewhere lets go; another card's loss does nothing.
+        _ = model.threadKey(up, on: .project)
+        model.cardLostFocus(A.record(first).id)
+        #expect(model.assistantCards.focused == A.record(second).id)
+        model.cardLostFocus(A.record(second).id)
+        #expect(model.assistantCards.focused == nil && model.assistantCards.focusedSurface == nil)
+    }
+
+    @Test func escapeOnACardReachedFromTheBoardGoesBackToTheBoard() {
+        let four = A.plan.steps[3]
+        let message = A.message(73, .startBrief(A.brief("SessionBrain", step: four.id)))
+        let (model, _) = A.page([message])
+        model.takeBoard(row: four.id)
+        _ = model.boardKey(.return)
+        #expect(model.assistantCards.focused == A.record(message).id && model.assistantCards.focusOrigin == .board)
+        _ = model.cardKey(.escape)
+        #expect(model.board.hasKeyboard && model.board.selection == four.id && model.assistantCards.focusOrigin == .composer)
     }
 }

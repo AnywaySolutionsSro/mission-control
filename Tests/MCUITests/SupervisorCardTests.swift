@@ -70,9 +70,18 @@ struct SupervisorCardTests {
             goalId: nil, goalTitle: "Go", projectPath: nil, steps: [DraftStep(title: "a\u{200B}b", workflow: .free)], baseRevision: nil),
             current: nil)
         #expect(!hidden.intact && hidden.rows[0].change == nil && PlanCard.countText(hidden) == "1 step")
+        // Tag characters or a variation selector in a goal's title, a step's title or its note.
+        for text in ["Go\u{E0041}", "Go\u{FE0F}", "Go\u{E01EF}"] {
+            let drafts = [
+                PlanDraft(goalId: nil, goalTitle: text, projectPath: nil, steps: [DraftStep(title: "a", workflow: .free)], baseRevision: nil),
+                PlanDraft(goalId: nil, goalTitle: "Go", projectPath: nil, steps: [DraftStep(title: text, workflow: .free)], baseRevision: nil),
+                PlanDraft(goalId: nil, goalTitle: "Go", projectPath: nil, steps: [DraftStep(title: "a", note: text, workflow: .free)], baseRevision: nil),
+            ]
+            for draft in drafts { #expect(!GoalPlanCardModel(draft, current: nil).intact) }
+        }
     }
 
-    @Test func aBriefCardShowsTheHostsFactsAndStartsThatBriefWithPresence() async throws {
+    @Test(.timeLimit(.minutes(1))) func aBriefCardShowsTheHostsFactsAndStartsThatBriefWithPresence() async throws {
         let brief = A.brief("Plan the adapter", prompt: "/superpowers:writing-plans Plan the MCP adapter.", workflow: .plan, mode: .plan,
                             isolation: .sameCheckout, step: A.plan.steps[3].id)
         let message = A.message(2, .startBrief(brief))
@@ -91,6 +100,10 @@ struct SupervisorCardTests {
             #expect(!BriefCardModel(A.brief("x", prompt: hidden)).intact, "\(hidden.unicodeScalars.map(\.value))")
         }
         #expect(!BriefCardModel(A.brief("x", model: "op\u{200B}us")).intact)
+        // Tag characters and variation selectors in a title.
+        for title in ["Plan\u{E0041}\u{E0042}", "Plan\u{FE0F}", "Plan\u{E0100}"] {
+            #expect(!BriefCardModel(A.brief(title)).intact)
+        }
         model.actOnCard(record.id)
         #expect(A.sentWithoutBoard(sent) == [.actOnProposal(id: record.id)])
         // A draft nobody asked for starts nothing; the one asked for starts the brief as shown.
@@ -99,7 +112,9 @@ struct SupervisorCardTests {
         model.apply(.newSessionDraft(projectPath: A.path, prompt: brief.prompt, brief: brief, origin: StartOrigin(proposal: UUID(), brief: 0)))
         #expect(!model.isComposingSession)
         model.apply(.newSessionDraft(projectPath: A.path, prompt: brief.prompt, brief: brief, origin: origin))
-        for _ in 0..<200 where A.sentWithoutBoard(sent).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        // Until the proof is made (`sending` holds until then); bounded by the time limit.
+        #expect(model.availability(of: record) == .sending)
+        while A.sentWithoutBoard(sent).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(signer.signed == [.startBrief(proposalId: record.id, brief: 0, content: brief)])
         guard case .startSession(_, _, _, _, _, _, _, let proof?, _, _)? = A.sentWithoutBoard(sent).last else {
             Issue.record("expected the brief's start, signed")
@@ -319,6 +334,19 @@ struct SupervisorCardSnapshotTests {
         draft.prompt += "\nAdd a test for the launch line."
         let view = BriefSheet(model: model, draft: draft)
         assertAppearances(of: view, size: CGSize(width: 560, height: 470), named: "brief-sheet")
+    }
+
+    @Test func longTitlesAndAnOpenedFortyStepPlan() {
+        let long = String(repeating: "Make the supervisor's cold start fast ", count: 3)
+        let title = String(long.prefix(BoardLimits.titleBytes)).trimmingCharacters(in: .whitespaces)
+        let steps = (1...40).map { DraftStep(title: $0 == 2 ? title : "Step \($0)", workflow: .implement) }
+        let plan = A.message(33, .savePlan(PlanDraft(goalId: nil, goalTitle: title, projectPath: A.path, steps: steps, baseRevision: nil)))
+        let brief = A.message(34, .startBrief(A.brief(String(long.prefix(BoardLimits.briefTitleBytes)))))
+        let view = cards([plan, brief]) { model in model.openPayload(A.record(plan).id) }
+        assertAppearances(of: view, size: CGSize(width: 580, height: 2_600), named: "long-titles-open-plan")
+        let (model, _) = A.page([], board: [GoalWithSteps(goal: A.goal(title), steps: [A.step(1, title: title)])])
+        let board = Canvas(alignment: .top) { BoardView(model: model, projectPath: A.path).frame(width: 460) }
+        assertAppearances(of: board, size: CGSize(width: 520, height: 160), named: "goals-board-long-titles")
     }
 
     @Test func aCardWaitsForTheStudio() {

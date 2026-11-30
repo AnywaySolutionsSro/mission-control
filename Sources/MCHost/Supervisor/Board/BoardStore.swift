@@ -57,6 +57,8 @@ struct BoardStore: Sendable {
         case cycle
         /// A title is empty once cleaned.
         case empty
+        /// An order that leaves out a goal of its project.
+        case partialOrder
     }
 
     /// Goals read back: every open goal (at most `BoardLimits.goals`, unless rows were edited
@@ -157,9 +159,10 @@ struct BoardStore: Sendable {
         }
     }
 
-    /// The user's order of goals: `ids` (1 to `BoardLimits.orderedGoals`, each once, all goals of
-    /// one project or all of no project) take the ranks 0, 1, …, in one transaction. `.unknownGoal`
-    /// for an id the board does not hold or a list that mixes projects.
+    /// The user's order of goals: `ids` (1 to `BoardLimits.orderedGoals`, each once, every goal of
+    /// one project, or every goal of no project) take the ranks 0, 1, …, in one transaction.
+    /// `.unknownGoal` for an id the board does not hold or a list that mixes projects;
+    /// `.partialOrder` for one that leaves a goal of the project out.
     func order(goals ids: [UUID]) throws {
         guard (1...BoardLimits.orderedGoals).contains(ids.count), Set(ids).count == ids.count else { throw Failure.unknownGoal }
         try store.withDatabase { db in
@@ -174,7 +177,10 @@ struct BoardStore: Sendable {
                     guard let path = found.first else { throw Failure.unknownGoal }
                     paths.insert(path)
                 }
-                guard paths.count == 1 else { throw Failure.unknownGoal }
+                guard paths.count == 1, let path = paths.first else { throw Failure.unknownGoal }
+                let all = try db.query(
+                    "SELECT count(*) FROM supervisor_goals WHERE coalesce(project_path, '') = ?", [.text(path)]) { Int($0.int(0)) }
+                guard all.first == ids.count else { throw Failure.partialOrder }
                 for (rank, id) in ids.enumerated() {
                     try db.execute(
                         "INSERT INTO supervisor_goal_order (goal_id, rank) VALUES (?, ?) ON CONFLICT (goal_id) DO UPDATE SET rank = excluded.rank",

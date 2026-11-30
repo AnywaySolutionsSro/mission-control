@@ -33,6 +33,9 @@ extension SupervisorService {
                 return nil
             }
         case .orderGoals(let ids):
+            // The goals' project must be one the host lists (a goal of no project has none).
+            let path = (try? boardStore.board())?.first { $0.id == ids.first }?.goal.projectPath
+            if let path, await project(path) == nil { return [.error(HostErrorText.unknownProject)] }
             return await changeBoard { board in
                 try board.order(goals: ids)
                 broadcast(.goalsOrdered(ids), to: Self.boardKey)
@@ -152,6 +155,7 @@ extension SupervisorService {
         case .changed: "the goal changed since you last saw it"
         case .cycle: "a step depends on itself"
         case .empty: "a title is empty"
+        case .partialOrder: "an order names every goal of its project, each once"
         }
     }
 }

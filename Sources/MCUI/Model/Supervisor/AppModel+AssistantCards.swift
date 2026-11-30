@@ -84,7 +84,7 @@ extension AppModel {
     func canAct(_ kind: AssistantCardKind, id: UUID) -> Bool {
         guard kind.intact else { return false }
         switch kind {
-        case .plan(let plan): return !plan.needsExpanding || isOpened(id)
+        case .plan(let plan): return plan.knowsCurrent && (!plan.needsExpanding || isOpened(id))
         case .brief(let brief): return briefGate(brief, id: id).allowsAction
         case .batch(let briefs):
             let rows = assistantCards.ticked(id, count: briefs.count)
@@ -132,10 +132,11 @@ extension AppModel {
     }
 
     /// The host refused an act or a dismissal: the card can be used again.
-    func proposalRefused(_ subject: HostErrorSubject) {
+    func proposalRefused(_ subject: HostErrorSubject, message: String = "") {
         guard subject.answers(RequestName.actOnProposal, "dismissProposalRecord", RequestName.reviseBrief),
               let id = subject.itemId.flatMap(UUID.init(uuidString:)) else { return }
         assistantCards.refused(id)
+        if subject.answers(RequestName.reviseBrief) { briefRevisionRefused(id, CardText.plain(message, maxLength: Limits.toast)) }
     }
 
     static func briefs(of action: ThreadAction) -> [SessionBrief]? {

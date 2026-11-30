@@ -53,7 +53,10 @@ struct AssistantCardFrame<Content: View>: View {
             if focused != wanted { focused = wanted }
         }
         .onChange(of: focused) { _, has in
-            if has, let record, !isFocused { model.focusCard(record.id, on: surface) }
+            guard let record else { return }
+            if has, !isFocused { model.focusCard(record.id, on: surface) }
+            // Lost to a click elsewhere: the card lets go, and its key hints with it.
+            if !has, isFocused { model.cardLostFocus(record.id) }
         }
     }
 }

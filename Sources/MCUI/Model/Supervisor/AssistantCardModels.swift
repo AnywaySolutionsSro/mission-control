@@ -40,6 +40,16 @@ public enum AssistantCardKind: Equatable, Sendable {
         }
     }
 
+    /// Whether `action` is drawn as one of these cards (a note only with its record), told
+    /// without building a card model.
+    static func isCard(_ action: ThreadAction) -> Bool {
+        switch action {
+        case .savePlan, .startBrief, .retireNote, .saveNote: true
+        case .startBriefs(let briefs): (1...BoardLimits.batch).contains(briefs.count)
+        default: false
+        }
+    }
+
     /// Whether every value the card would act on is shown as it is.
     var intact: Bool {
         switch self {
@@ -81,6 +91,11 @@ public struct GoalPlanCardModel: Equatable, Sendable {
 
     public let goalTitle: String
     public let isNewGoal: Bool
+    /// The goal a new version is drafted for; nil for a new goal.
+    public let goalId: UUID?
+    /// The board holds that goal's current plan, so the changes can be shown. A new version
+    /// whose goal the client has not read yet cannot be saved until it has.
+    public let knowsCurrent: Bool
     public let rows: [Row]
     /// Titles of the current steps the draft leaves out.
     public let removed: [String]
@@ -89,6 +104,8 @@ public struct GoalPlanCardModel: Equatable, Sendable {
     init(_ draft: PlanDraft, current: GoalWithSteps?) {
         goalTitle = SupervisorText.line(draft.goalTitle, maxLength: BoardLimits.titleBytes)
         isNewGoal = draft.goalId == nil
+        goalId = draft.goalId
+        knowsCurrent = draft.goalId == nil || current != nil
         let steps = current?.steps.sorted { $0.order < $1.order } ?? []
         let positions = Dictionary(steps.enumerated().map { ($1.id, $0 + 1) }) { first, _ in first }
         rows = draft.steps.enumerated().map { index, step in
@@ -160,7 +177,11 @@ public struct BriefCardModel: Equatable, Sendable {
 
     /// The facts line: agent, model, effort, mode and where it works.
     public var facts: [String] {
-        let brief = self.brief
+        Self.facts(of: brief)
+    }
+
+    /// The facts of `brief`, made without cleaning its prompt.
+    static func facts(of brief: SessionBrief) -> [String] {
         let agent = brief.agent.map { $0 == .codex ? "Codex" : "Claude" } ?? "Project's agent"
         let place = brief.isolation == .worktree ? "own worktree" : "same checkout"
         return [agent, brief.model.map(SupervisorText.idLine) ?? "default model", brief.effort.map(SupervisorText.idLine),

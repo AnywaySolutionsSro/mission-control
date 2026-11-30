@@ -54,7 +54,7 @@ These work while the card has the keyboard (it shows the focus ring and the keys
 | `a` | Approve for this session, only when offered |
 | `n`, then Return | Deny, with or without a note |
 | `r` | Reply: deny with a message |
-| Escape | Back to the composer |
+| Escape | Back to the composer, or to the board when Return on a step brought you here |
 | Any other letter | Goes into the composer |
 
 After a decision moves the keyboard to the next waiting card, and when the window comes to the front, `y`, `a` and `n` wait a little over half a second before they act.
@@ -166,7 +166,7 @@ These work after you click a goal or a step on a project page's **Goals** board 
 | `e` | Edit the goal's title. Return saves, Escape cancels |
 | `x` | Mark the step (or the goal) done; again, back to do |
 | `f` | Follow the goal, or stop following it |
-| ⌫ | Remove the goal |
+| ⌫ | Remove the goal (on a goal's row; **Undo** in the message that follows) |
 | ⌥↑ / ⌥↓ | Move the selected goal up / down |
 | ← / → | Fold / unfold the selected goal's steps |
 | Escape | Leave the board |
@@ -178,7 +178,7 @@ A card never takes the keyboard by itself. In the Thread's composer or the super
 | Keys | Does |
 |---|---|
 | ⌥↑ | Move the keyboard to the newest card; again, to the one before |
-| ⌥↓ | The next card; past the newest, back to the composer |
+| ⌥↓ | The next card; past the newest, back to the composer. These work from a card too |
 
 On the card the keyboard is on (its border turns blue and its buttons show their keys):
 

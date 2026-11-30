@@ -4,7 +4,9 @@ import MCProtocol
 /// The briefs the user edited on the start sheet (`ClientMessage.reviseBrief`): each edit of a
 /// proposal's brief is stored as its next revision, numbered from 1, at most
 /// `BoardLimits.revisions` per brief. A revision never changes once stored; a start names the
-/// one it carries out (`StartOrigin.revision`).
+/// one it carries out (`StartOrigin.revision`). A record's revisions are deleted when it settles
+/// (`settle`), and at most `maxRevisions` are kept in all. The table is made with the others
+/// (`schema`), so reading a revision writes nothing.
 extension ProposalStore {
     static let revisionsSchema = """
         CREATE TABLE IF NOT EXISTS supervisor_brief_revisions (
@@ -19,15 +21,24 @@ extension ProposalStore {
 
     /// UTF-8 bytes of a stored revision: one brief at its limits, escaped.
     static let maxRevisionBytes = 32 << 10
+    /// Revisions kept in all, for every open record: a new one past it is refused.
+    static let maxRevisions = 1_024
+
+    /// Makes the proposal tables (`schema`) at the service's start.
+    func prepare() throws {
+        try store.withDatabase { db in try Self.makeSchema(db) }
+    }
 
     /// Stores `revised` as the brief's next revision and returns its number; nil when the
-    /// brief has `BoardLimits.revisions` already.
+    /// brief has `BoardLimits.revisions` already, or `maxRevisions` are kept in all.
     func addRevision(_ id: UUID, brief: Int, _ revised: SessionBrief, at: Date) throws -> Int? {
         let content = String(decoding: try JSONEncoder().encode(revised), as: UTF8.self)
         guard content.utf8.count <= Self.maxRevisionBytes else { throw StoreError.invalid("revision too large") }
         return try store.withDatabase { db in
-            try db.execute(Self.revisionsSchema)
+            try Self.makeSchema(db)
             return try db.transaction {
+                let all = try db.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.first ?? 0
+                guard all < Self.maxRevisions else { return nil }
                 let count = try db.query(
                     "SELECT count(*) FROM supervisor_brief_revisions WHERE proposal_id = ? AND brief = ?",
                     [.text(id.uuidString), .int(Int64(brief))]
@@ -45,8 +56,7 @@ extension ProposalStore {
     /// or does not read as a brief.
     func revision(_ id: UUID, brief: Int, _ revision: Int) throws -> SessionBrief? {
         try store.withDatabase { db in
-            try db.execute(Self.revisionsSchema)
-            return try db.query(
+            try db.query(
                 """
                 SELECT content FROM supervisor_brief_revisions WHERE proposal_id = ? AND brief = ? AND revision = ?
                 AND length(CAST(content AS BLOB)) <= ?

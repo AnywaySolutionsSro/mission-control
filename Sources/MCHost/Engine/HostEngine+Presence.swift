@@ -89,28 +89,14 @@ extension HostEngine {
         return .configChange(messageId: messageId, undo: undo, newHashes: files.map(\.newSHA256))
     }
 
-    /// Bound to the brief the host stored with the proposal record (or the revision the start
-    /// names); one it does not hold signs as an empty hash, which no proof matches (and the
-    /// claim then refuses). A start of a batch (`origin.batch`) is bound to the ordered list of
-    /// the ticked briefs' content: its row must be in the list, the list 1 to
-    /// `BoardLimits.batch` distinct rows of stored briefs, and no revision named.
+    /// Bound to the content the host stored (`storedBriefStart`): the brief or the revision the
+    /// start names, or for a batch the ordered list of its ticked briefs. Content that cannot be
+    /// found throws its refusal: the request is refused outright, from any connection.
     private func briefStatement(_ origin: StartOrigin) throws -> PresenceStatement {
         let (id, index) = (origin.proposalId ?? UUID(), origin.briefIndex ?? 0)
-        guard let rows = origin.batch else {
-            guard let brief = try supervisor?.storedBrief(id, index: index, revision: origin.revision) else {
-                return .startBrief(proposalId: id, brief: index, briefHash: "")
-            }
-            return .startBrief(proposalId: id, brief: index, content: brief)
-        }
-        let unmatchable = PresenceStatement.startBriefs(proposalId: id, rows: rows, listHash: "")
-        guard origin.revision == nil, (1...BoardLimits.batch).contains(rows.count), Set(rows).count == rows.count,
-              rows.contains(index) else { return unmatchable }
-        var contents: [SessionBrief] = []
-        for row in rows {
-            guard let brief = try supervisor?.storedBrief(id, index: row) else { return unmatchable }
-            contents.append(brief)
-        }
-        return .startBriefs(proposalId: id, rows: rows, contents: contents)
+        let stored = try storedBriefStart(origin).get()
+        guard let batch = stored.batch else { return .startBrief(proposalId: id, brief: index, content: stored.brief) }
+        return .startBriefs(proposalId: id, rows: batch.rows, contents: batch.briefs)
     }
 
     /// What one proof may be used for once: a batch's proof once per row it starts.
@@ -133,6 +119,9 @@ extension HostEngine {
         let found: (PresenceStatement, PresenceProof?)?
         do {
             found = try presenceStatement(for: message)
+        } catch let refused as ToolRefusal {
+            // A start whose stored brief cannot be found: refused whoever asks.
+            return .error(refused.reason)
         } catch {
             guard connection != .local else { return nil }
             log("host: refused a remote request whose need for presence the store could not tell: \(error)")

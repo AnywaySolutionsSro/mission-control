@@ -39,13 +39,13 @@ struct BriefSheet: View {
                 }
                 .fixedSize()
             }
-            if let refusal = Self.refusal(draft) {
+            if let refusal = current.refusal ?? Self.refusal(current) {
                 Label(refusal, systemImage: "exclamationmark.triangle")
                     .font(Typography.small.weight(.semibold))
                     .foregroundStyle(Palette.danger)
             }
             HStack {
-                Text(verbatim: Self.editNote(draft))
+                Text(verbatim: current.submitting ? Self.checkingText : Self.editNote(current))
                     .font(Typography.small)
                     .foregroundStyle(Palette.textTertiary)
                 Spacer(minLength: Metrics.sm)
@@ -53,19 +53,27 @@ struct BriefSheet: View {
                     PillLabel(title: "Cancel", symbol: nil, key: AssistantKeys.hint(for: .cancel, in: .briefSheet))
                 }
                 .buttonStyle(PillStyle(kind: .quiet))
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(AssistantKeys.keyboardShortcut(for: .cancel, in: .briefSheet))
                 Button(action: model.startBriefSheet) {
                     PillLabel(title: "Start session", symbol: "play.fill", key: AssistantKeys.hint(for: .startBrief, in: .briefSheet))
                 }
                 .buttonStyle(PillStyle(kind: .primary))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.revised == nil || model.connection != .connected)
+                .keyboardShortcut(AssistantKeys.keyboardShortcut(for: .startBrief, in: .briefSheet))
+                .disabled(current.revised == nil || current.submitting || model.connection != .connected)
             }
         }
+        .disabled(current.submitting)
         .padding(Metrics.xl)
         .frame(width: 560)
         .background(Palette.canvas)
     }
+
+    /// The sheet as the model holds it (the draft it opened with, in a preview).
+    private var current: BriefSheetDraft {
+        model.assistantCards.briefSheet ?? draft
+    }
+
+    static let checkingText = "The Studio is checking your version…"
 
     private func field<Value>(_ path: WritableKeyPath<BriefSheetDraft, Value>) -> Binding<Value> {
         Binding(get: { model.assistantCards.briefSheet?[keyPath: path] ?? draft[keyPath: path] }, set: { value in
@@ -77,8 +85,8 @@ struct BriefSheet: View {
 
     /// What stays the brief's: its workflow, agent, model, effort and step.
     static func facts(_ draft: BriefSheetDraft) -> String {
-        let card = BriefCardModel(draft.original)
-        return [draft.original.workflow.rawValue, card.facts[0], card.facts[1]].joined(separator: " · ")
+        let facts = BriefCardModel.facts(of: draft.original)
+        return [draft.original.workflow.rawValue, facts[0], facts[1]].joined(separator: " · ")
             + (draft.original.effort.map { " · " + SupervisorText.idLine($0) } ?? "")
     }
 

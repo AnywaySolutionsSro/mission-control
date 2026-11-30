@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import MCProtocol
 import Testing
 @testable import MCHost
@@ -35,9 +36,9 @@ import Testing
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: brief("x", step: stored.stepId, workflow: .plan)), client: nil)
             == [.error(SupervisorService.revisionKeepsStep)])
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: brief("x", step: stored.stepId, effort: "high")), client: nil)
-            == [.error(SessionBriefCheck.effortNeedsModel)])
+            == [.error(SupervisorService.revisionKeepsAgent)])
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: brief("x", step: stored.stepId, model: "opus")), client: nil)
-            == [.error(SessionBriefCheck.catalogUnknown)])
+            == [.error(SupervisorService.revisionKeepsAgent)])
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 3, revised: revised), client: nil)
             == [.error(SupervisorService.unknownProposal)])
         #expect(await supervisor.handle(.reviseBrief(proposalId: UUID(), brief: 0, revised: revised), client: nil)
@@ -66,6 +67,37 @@ import Testing
             == [.error(SupervisorService.proposalDone)])
     }
 
+    @Test func anEditIsAsStrictAsAProposedBrief() {
+        let original = brief("Do it", step: nil)
+        func refusal(_ revised: SessionBrief, of base: SessionBrief? = nil) -> String? {
+            SupervisorService.revisionRefusal(of: base ?? original, revised)
+        }
+        func titled(_ title: String) -> SessionBrief {
+            SessionBrief(title: title, prompt: "Do it", workflow: .implement, agent: .claude, model: nil, effort: nil, mode: .rules,
+                         isolation: .sameCheckout, stepId: nil)!
+        }
+        // Hidden or unclean text in the prompt or the title; a leading command or mark; spaces around.
+        for prompt in ["Do it\u{FE0F}", "Do \u{202E}it", "Do it\u{E0041}", "  Do it", "Do it\n"] {
+            #expect(refusal(brief(prompt, step: nil)) == SupervisorService.revisionHidden, "\(prompt.unicodeScalars.map(\.value))")
+        }
+        #expect(refusal(brief("/superpowers:brainstorming Do it", step: nil)) == SessionBriefCheck.leadingCommand)
+        #expect(refusal(brief("\u{301}Do it", step: nil)) == SessionBriefCheck.leadingMark)
+        #expect(refusal(titled("One\u{200B}")) == SupervisorService.revisionHidden)
+        #expect(refusal(titled("One\ntwo")) == SupervisorService.revisionHidden)
+        // Agent, model and effort are pinned.
+        let codex = SessionBrief(title: "One", prompt: "Do it", workflow: .implement, agent: .codex, model: nil, effort: nil,
+                                 mode: .rules, isolation: .sameCheckout, stepId: nil)!
+        #expect(refusal(codex) == SupervisorService.revisionKeepsAgent)
+        // A prompt that opened with the workflow's command keeps it, then follows the same rules.
+        let command = brief("/superpowers:test-driven-development Build it", step: nil)
+        #expect(refusal(brief("/superpowers:test-driven-development Build it with tests", step: nil), of: command) == nil)
+        #expect(refusal(brief("Build it", step: nil), of: command) == SupervisorService.revisionKeepsOpening)
+        #expect(refusal(brief("/superpowers:test-driven-development /other", step: nil), of: command) == SessionBriefCheck.leadingCommand)
+        #expect(refusal(brief("/superpowers:test-driven-development ", step: nil), of: command) == SessionBriefCheck.noPrompt)
+        #expect(refusal(titled("One\u{FE0F}")) == SupervisorService.revisionHidden)
+        #expect(refusal(brief("Do it, carefully", step: nil)) == nil)
+    }
+
     @Test func aBriefIsRevisedAtMostSixteenTimes() async throws {
         let harness = try EngineHarness()
         defer { harness.cleanup() }
@@ -82,6 +114,14 @@ import Testing
         }
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: brief("Again", step: step)), client: nil)
             == [.error(SupervisorService.tooManyRevisions)])
+        // Settling the record deletes its revisions; the store keeps at most `maxRevisions` in all.
+        let store = ProposalStore(store: harness.store)
+        _ = try store.settle(id, to: .dismissed, doneBy: nil, at: harness.clock.now)
+        #expect(try store.revision(id, brief: 0, 1) == nil)
+        for n in 0..<ProposalStore.maxRevisions {
+            _ = try store.addRevision(UUID(), brief: n % 4, brief("x", step: nil), at: harness.clock.now)
+        }
+        #expect(try store.addRevision(UUID(), brief: 0, brief("x", step: nil), at: harness.clock.now) == nil)
         #expect(SupervisorService.revisionRefusal(of: brief("a", step: step), brief("b", step: step)) == nil)
     }
 
@@ -122,8 +162,8 @@ import Testing
         #expect(await start(0, batch: rows, swapped) == invalid)
         // The right list: each ticked row starts with the one proof, once; another row does not.
         let proof = try key.proof(.startBriefs(proposalId: id, rows: rows, contents: [briefs[0], briefs[2]]), at: harness.clock.now)
-        #expect(await start(1, batch: rows, proof) == invalid)
-        #expect(await start(0, batch: rows, proof, revision: 1) == invalid)
+        #expect(await start(1, batch: rows, proof) == [.error(HostEngine.badBatch)])
+        #expect(await start(0, batch: rows, proof, revision: 1) == [.error(HostEngine.badBatch)])
         #expect(await start(0, batch: rows, proof) == [])
         #expect(await start(0, batch: rows, proof) == [.error(PresenceGate.Refusal.replayed.message)])
         #expect(await start(2, batch: rows, proof) == [])
@@ -131,15 +171,70 @@ import Testing
         // A started row of a batch still open is not edited.
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: briefs[0]), client: nil)
             == [.error(SupervisorService.alreadyStarted)])
-        // A list too long, repeated, or naming a brief the record lacks is never matched.
-        let statement = { (batch: [Int]) in
-            try await engine.presenceStatement(for: .startSession(
-                projectPath: harness.projectPath, prompt: "x", origin: StartOrigin(proposal: id, brief: 0, batch: batch)))?.0
-        }
-        #expect(try await statement([0, 0]) == .startBriefs(proposalId: id, rows: [0, 0], listHash: ""))
-        #expect(try await statement([0, 1, 2, 3, 4]) == .startBriefs(proposalId: id, rows: [0, 1, 2, 3, 4], listHash: ""))
-        #expect(try await statement([0, 7]) == .startBriefs(proposalId: id, rows: [0, 7], listHash: ""))
+        // A list too long is refused outright, whoever asks.
+        #expect(await engine.handle(.startSession(
+            projectPath: harness.projectPath, prompt: briefs[0].prompt, origin: StartOrigin(proposal: id, brief: 0, batch: [0, 1, 2, 3, 4])))
+            == [.error(HostEngine.badBatch)])
         #expect(HostEngine.proofUse(.listProjects) == nil)
+    }
+
+    @Test func aStartWhoseStoredContentIsMissingIsRefusedOutright() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, supervisor, origin) = try await Tests.engineWithBrief(harness)
+        let id = try #require(origin.proposalId)
+        let stored = try #require(try supervisor.storedBrief(id, index: 0))
+        let key = LaptopKey()
+        let client = laptop(key)
+        let unknown = StartOrigin(proposal: id, brief: 0, revision: 5)
+        // A proof over the empty hash fits nothing any more: the request is refused before presence.
+        let empty = try key.proof(.startBrief(proposalId: id, brief: 0, briefHash: ""), at: harness.clock.now)
+        for (mode, proof) in [(PermissionMode.rules, Optional(empty)), (.bypass, nil)] {
+            #expect(await engine.handle(.startSession(
+                projectPath: harness.projectPath, prompt: stored.prompt, permissionMode: mode, proof: proof, origin: unknown), client: client)
+                == [.error(SupervisorService.unknownProposal)])
+        }
+        // Locally too, an unknown revision or record is refused before any claim.
+        #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: stored.prompt, origin: unknown))
+            == [.error(SupervisorService.unknownProposal)])
+        #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "x", origin: StartOrigin(proposal: UUID())))
+            == [.error(SupervisorService.unknownProposal)])
+        #expect(await supervisor.startRefusal(unknown, projectPath: harness.projectPath) == SupervisorService.unknownProposal)
+        // The batch variants: a revision, a repeated row, the start's row left out, an unknown row.
+        let batchProof = try key.proof(.startBriefs(proposalId: id, rows: [0], listHash: ""), at: harness.clock.now)
+        for batch in [StartOrigin(proposal: id, brief: 0, revision: 1, batch: [0]), StartOrigin(proposal: id, brief: 0, batch: [0, 0]),
+                      StartOrigin(proposal: id, brief: 0, batch: [1]), StartOrigin(proposal: id, brief: 0, batch: [0, 3])] {
+            #expect(await engine.handle(.startSession(
+                projectPath: harness.projectPath, prompt: stored.prompt, permissionMode: .rules, proof: batchProof, origin: batch), client: client)
+                == [.error(HostEngine.badBatch)])
+        }
+        #expect(try harness.store.sessions().isEmpty)
+        #expect(try ProposalStore(store: harness.store).starts(id).isEmpty)
+    }
+
+    @Test func aStoreThatCannotBeReadRefusesEveryBriefStart() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, supervisor, origin) = try await Tests.engineWithBrief(harness)
+        let id = try #require(origin.proposalId)
+        // The records cannot be read: each check refuses, none lets the start through.
+        try harness.store.rawDatabase.execute("DROP TABLE supervisor_proposals")
+        try harness.store.rawDatabase.execute("CREATE VIEW supervisor_proposals AS SELECT 1 AS id")
+        let request = HostEngine.NewSession(
+            projectPath: harness.projectPath, prompt: "Do it", mode: .rules, agent: .claude, model: nil, effort: nil,
+            isolation: .sameCheckout, origin: origin)
+        #expect(await engine.briefStartMismatch(request) == HostErrorText.storeFailure)
+        #expect(await supervisor.startRefusal(StartOrigin(proposal: id, brief: 0, revision: 1), projectPath: harness.projectPath)
+            == HostErrorText.storeFailure)
+        #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin))
+            == [.error(HostErrorText.storeFailure)])
+        // A service over such a store says so when it starts, and runs on.
+        let logs = Mutex<[String]>([])
+        _ = SupervisorService(
+            store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] },
+            timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { harness.clock.now },
+            calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } })
+        #expect(logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: could not prepare the proposal tables") })
     }
 
     @Test func goalsKeepTheOrderTheUserGives() async throws {
@@ -161,8 +256,28 @@ import Testing
         for bad in [[order[0], order[0]], [order[0], UUID()], [order[0], global.goal.id], []] {
             #expect(await supervisor.handle(.orderGoals(ids: bad), client: nil) == [.error(SupervisorService.message(for: .unknownGoal))])
         }
+        // Every goal of the project, or none is moved.
+        #expect(await supervisor.handle(.orderGoals(ids: [order[0], order[1]]), client: nil)
+            == [.error(SupervisorService.message(for: .partialOrder))])
         #expect(throws: BoardStore.Failure.unknownGoal) { try board.order(goals: Array(repeating: UUID(), count: BoardLimits.orderedGoals + 1)) }
         try board.remove(goal: order[0])
         #expect(try board.board().map(\.goal.id).prefix(2) == [order[1], order[2]])
+    }
+}
+
+/// A14 briefings are offered four read tools and never a proposal, `propose_session` included.
+@Suite struct BriefingToolTests {
+    @Test func aBriefingCanNeverReachProposeSession() async {
+        var context = fullContext(.briefing)
+        context.isWake = true
+        context.allowsPanelProposals = true
+        let offered = SupervisorTools.registry.offered(in: context)
+        #expect(offered.count == 4 && offered.allSatisfy(\.isReadOnly))
+        #expect(Set(offered.map(\.name)) == SupervisorTool.briefingTools)
+        #expect(!offered.contains { $0.name == DelegationTools.proposeSession || $0.name == DelegationTools.proposeSessions })
+        var allowance = RunAllowance(kind: .briefing)
+        let called = await SupervisorTools.registry.call(
+            DelegationTools.proposeSession, input: .object(["prompt": .string("Fix login")]), context: context, allowance: &allowance)
+        #expect(called == .refused("unknown tool or missing arguments"))
     }
 }

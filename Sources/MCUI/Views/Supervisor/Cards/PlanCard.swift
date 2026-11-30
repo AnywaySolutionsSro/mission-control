@@ -46,6 +46,12 @@ struct PlanCard: View {
                 .foregroundStyle(Palette.accent)
                 .help("Show every step. The plan must be read before it can be saved.")
             }
+            if !plan.knowsCurrent {
+                Label(Self.readingText, systemImage: "hourglass")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .help("Save plan waits until the goal's current plan is shown beside it.")
+            }
             if !plan.intact {
                 Label(FullTextGate.cappedRefusal, systemImage: "exclamationmark.triangle")
                     .font(Typography.small.weight(.semibold))
@@ -55,7 +61,13 @@ struct PlanCard: View {
                 model: model, record: record, surface: surface, title: "Save plan", symbol: "square.and.arrow.down",
                 enabled: record.map { model.canAct(.plan(plan), id: $0.id) } ?? false, doneText: "Saved to the board")
         }
+        // A new version of a goal is shown beside the goal's current plan: the board is read
+        // while the card is drawn.
+        .onAppear { if plan.goalId != nil { model.retainBoard() } }
+        .onDisappear { if plan.goalId != nil { model.releaseBoard() } }
     }
+
+    static let readingText = "Reading the goal's current plan, so the changes can be shown…"
 
     static func countText(_ plan: GoalPlanCardModel) -> String {
         let steps = plan.rows.count == 1 ? "1 step" : "\(plan.rows.count) steps"

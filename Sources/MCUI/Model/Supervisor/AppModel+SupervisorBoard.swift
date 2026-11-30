@@ -8,23 +8,44 @@ public struct GoalEditor: Equatable, Sendable {
     public var text: String
 }
 
-/// The goals board (spec §8.3, §8.6): open while a view shows it, edits applied on screen at
-/// once and rolled back when the host refuses them, and its keys from `ShortcutCatalog`.
-/// Every request is sent only to a host that serves it (`ClientMessage.isServed(by:)`).
+/// The goals board (spec §8.3, §8.6): open while a view or a plan card wants it, edits applied
+/// on screen at once and rolled back when the host refuses them, and its keys from
+/// `ShortcutCatalog`. Every request is sent only to a host that serves it
+/// (`ClientMessage.isServed(by:)`).
 extension AppModel {
     // MARK: Subscription
 
-    /// A view shows the board, of `projectPath`'s goals (nil: every goal).
+    /// A board view appears, showing `projectPath`'s goals (nil: every goal).
     public func openBoard(projectPath: String?) {
         board.projectPath = projectPath
-        board.isSubscribed = true
+        retainBoard()
+    }
+
+    /// The view's project changed (another project page): the same board, filtered anew.
+    public func showBoard(projectPath: String?) {
+        guard board.projectPath != projectPath else { return }
+        board.projectPath = projectPath
+        board.collapsed = []
+        board.hasKeyboard = false
+        board.select(nil)
+    }
+
+    /// The view went away.
+    public func closeBoard() {
+        releaseBoard()
+    }
+
+    /// One more view or card wants the board: it is asked for once.
+    func retainBoard() {
+        board.wanting += 1
         syncBoardSubscription()
     }
 
-    /// The view went away: the host stops sending, and the board is forgotten.
-    public func closeBoard() {
-        guard board.isSubscribed else { return }
-        board.isSubscribed = false
+    /// One fewer wants it: with none left, the host stops sending and the board is forgotten.
+    func releaseBoard() {
+        guard board.wanting > 0 else { return }
+        board.wanting -= 1
+        guard board.wanting == 0 else { return }
         if board.isOpenOnHost { sendAssistant(.closeBoard) }
         board.isOpenOnHost = false
         board.reset()
@@ -33,12 +54,14 @@ extension AppModel {
     /// Asks for the board once the link is up and the host announced it serves it (after a
     /// reconnect, or a feature announcement that came after the view opened).
     func syncBoardSubscription() {
-        guard board.isSubscribed, !board.isOpenOnHost, sendAssistant(.openBoard) else { return }
+        guard board.wanting > 0, !board.isOpenOnHost, sendAssistant(.openBoard) else { return }
         board.isOpenOnHost = true
     }
 
+    /// The link went down: what waited may never be answered, so it is dropped.
     func boardLinkLost() {
         board.isOpenOnHost = false
+        board.dropPending()
         boardEditor = nil
     }
 
@@ -47,7 +70,7 @@ extension AppModel {
     /// Shows `edit` at once and sends it; nothing when the host cannot take it now.
     func editBoard(_ edit: BoardEdit) {
         guard connection == .connected, edit.message.isServed(by: hostFeatures), board.begin(edit) else { return }
-        if !sendAssistant(edit.message) { board.rollBack(itemId: edit.itemId.uuidString) }
+        sendAssistant(edit.message)
     }
 
     /// A step marked done, or to do again.
@@ -57,23 +80,43 @@ extension AppModel {
 
     /// A goal marked done, or active again.
     public func toggleGoalDone(_ goal: Goal) {
-        editBoard(.saveGoal(goal.with(status: goal.status == .done ? .active : .done)))
+        editBoard(.saveGoal(goal.with(status: goal.status == .done ? .active : .done), changes: .status))
     }
 
     public func toggleFollow(_ goal: Goal) {
         editBoard(.followGoal(id: goal.id, on: !goal.follows))
     }
 
+    /// ⌫ on a goal: hidden at once with an Undo toast; sent when the toast goes.
     public func removeGoal(_ id: UUID) {
+        guard canEditBoard, board.shownGoals.contains(where: { $0.id == id }) else { return }
+        board.hidden.insert(id)
+        board.select(nil)
+        showUndoToast(
+            Self.goalRemovedMessage,
+            commit: { [weak self] in self?.sendGoalRemoval(id) },
+            undo: { [weak self] in self?.board.hidden.remove(id) })
+    }
+
+    /// The toast went: sent now, or the goal comes back when the Studio is out of reach.
+    func sendGoalRemoval(_ id: UUID) {
+        board.hidden.remove(id)
+        guard canEditBoard else { return showToast(.error, Self.goalNotRemovedMessage) }
         editBoard(.removeGoal(id))
     }
 
-    /// ⌥↑ / ⌥↓: the goal moves one place among the shown goals; the new order is sent whole.
+    static let goalRemovedMessage = "Goal removed"
+    static let goalNotRemovedMessage = "Not connected to the Studio: the goal was not removed."
+
+    /// ⌥↑ / ⌥↓: the goal moves past its neighbour among the shown goals; the whole order of
+    /// the project's goals (dropped ones too) is sent.
     public func moveGoal(_ id: UUID, by step: Int) {
-        var ids = board.shownGoalIds
-        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + step), ids.count <= BoardLimits.orderedGoals
-        else { return }
-        ids.swapAt(index, index + step)
+        let shown = board.shownGoals.map(\.id)
+        var ids = board.projectGoalIds
+        guard let index = shown.firstIndex(of: id), shown.indices.contains(index + step), ids.count <= BoardLimits.orderedGoals,
+              let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: shown[index + step]) else { return }
+        ids.remove(at: from)
+        ids.insert(id, at: to)
         editBoard(.orderGoals(ids))
     }
 
@@ -82,10 +125,10 @@ extension AppModel {
         board.setCollapsed(id, !board.collapsed.contains(id))
     }
 
-    /// The host refused a board edit: the board shows its state again.
+    /// The host refused a board edit: the oldest such edit of that item goes back.
     func boardEditRefused(_ subject: HostErrorSubject) {
         guard subject.answers(RequestName.saveGoal, "setStep", "removeGoal", "followGoal", RequestName.orderGoals) else { return }
-        board.rollBack(itemId: subject.itemId)
+        board.rollBack(request: subject.request, itemId: subject.itemId)
     }
 
     // MARK: Typing a title
@@ -111,12 +154,16 @@ extension AppModel {
         boardEditor = GoalEditor(goalId: goal.id, projectPath: goal.projectPath, text: goal.title)
     }
 
+    /// Escape in the title field: nothing changes; the board has the keyboard again, on the goal.
     public func cancelGoalEditor() {
+        let id = boardEditor?.goalId
         boardEditor = nil
+        returnToBoard(on: id)
     }
 
     /// Return in the title field: a new goal, or the goal's new title. A title is 1 to
-    /// `BoardLimits.titleBytes` bytes once trimmed; anything else keeps the field open.
+    /// `BoardLimits.titleBytes` bytes once trimmed; anything else keeps the field open. The
+    /// board then has the keyboard again, on that goal.
     public func commitGoalEditor() {
         guard let editor = boardEditor else { return }
         let title = editor.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -124,10 +171,18 @@ extension AppModel {
         boardEditor = nil
         guard let id = editor.goalId else {
             let goal = Goal(id: UUID(), title: title, projectPath: editor.projectPath, status: .active, follows: false, createdAt: clock())
-            return editBoard(.saveGoal(goal))
+            editBoard(.saveGoal(goal, changes: .created))
+            return returnToBoard(on: goal.id)
         }
-        guard let goal = board.confirmed.first(where: { $0.id == id })?.goal, goal.title != title else { return }
-        editBoard(.saveGoal(goal.with(title: title)))
+        if let goal = board.goals.first(where: { $0.id == id })?.goal, goal.title != title {
+            editBoard(.saveGoal(goal.with(title: title), changes: .title))
+        }
+        returnToBoard(on: id)
+    }
+
+    private func returnToBoard(on id: UUID?) {
+        if let id { board.select(id) }
+        board.hasKeyboard = true
     }
 
     // MARK: Keys
@@ -135,18 +190,19 @@ extension AppModel {
     /// A key while the board has the keyboard. True when it was one of the board's keys.
     public func boardKey(_ input: KeyInput) -> Bool {
         guard let intent = AssistantKeys.intent(for: input, in: .board) else { return false }
+        let goal = board.selectedGoal
+        let onGoal = goal.map { board.selection == $0.id } ?? false
         switch intent {
         case .moveNext: board.move(by: 1)
         case .movePrevious: board.move(by: -1)
         case .boardOpen: openSelectedStep()
         case .newGoal: beginNewGoal()
-        case .editGoal: board.selectedGoal.map { beginEditGoal($0.goal) }
+        case .editGoal: goal.map { beginEditGoal($0.goal) }
         case .markDone: markSelectedDone()
-        case .toggleFollow: board.selectedGoal.map { toggleFollow($0.goal) }
-        case .removeGoal: board.selectedGoal.map { removeGoal($0.id) }
-        case .moveGoalUp, .moveGoalDown:
-            if let goal = board.selectedGoal, board.selection == goal.id { moveGoal(goal.id, by: intent == .moveGoalUp ? -1 : 1) }
-        case .collapseGoal, .expandGoal: board.selectedGoal.map { board.setCollapsed($0.id, intent == .collapseGoal) }
+        case .toggleFollow: goal.map { toggleFollow($0.goal) }
+        case .removeGoal: if onGoal, let goal { removeGoal(goal.id) }
+        case .moveGoalUp, .moveGoalDown: if onGoal, let goal { moveGoal(goal.id, by: intent == .moveGoalUp ? -1 : 1) }
+        case .collapseGoal, .expandGoal: goal.map { board.setCollapsed($0.id, intent == .collapseGoal) }
         default: leaveBoard()
         }
         return true
@@ -171,31 +227,26 @@ extension AppModel {
         }
     }
 
-    /// Return on a step: its brief's card when one is open, else (a step still to do with no
-    /// session) asks the Supervisor for its brief. A step with a session opens that session.
+    /// Return on a step: its brief's card when one is open (Escape there comes back to the
+    /// board), else (a step still to do with no session) asks the Supervisor for its brief in
+    /// the project's thread. A step with a session opens that session.
     public func openSelectedStep() {
         guard let step = board.selectedStep, let plan = board.selectedGoal else { return }
-        let surface: CardSurface = plan.goal.projectPath == nil ? .panel : .project
         if let record = openBrief(for: step.id) {
             board.hasKeyboard = false
-            return focusCard(record, on: surface)
+            return focusCard(record, on: .project, from: .board)
         }
         if let session = step.sessionId, sessions.contains(where: { $0.id == session }) {
             return select(session: session)
         }
-        guard step.manual == .todo, step.sessionId == nil, connection == .connected else { return }
+        guard step.manual == .todo, step.sessionId == nil, projectPage?.projectPath == plan.goal.projectPath else { return }
         let number = (plan.steps.sorted { $0.order < $1.order }.firstIndex { $0.id == step.id } ?? 0) + 1
-        let text = "Write the brief for step \(number)"
-        if let path = plan.goal.projectPath {
-            onSend(.sendThreadMessage(projectPath: path, text: text, ideaId: nil))
-        } else {
-            onSend(.sendSupervisorMessage(text: text, context: nil))
-        }
+        sendThreadMessage("Write the brief for step \(number)")
     }
 
-    /// The open record whose brief (or one of whose briefs) carries step `id`.
+    /// The newest open record whose brief (or one of whose briefs) carries step `id`.
     func openBrief(for step: UUID) -> UUID? {
-        assistantCards.records.values.first { record in
+        assistantCards.newestFirst.first { record in
             record.state == .open && (Self.briefs(of: record.action)?.contains { $0.stepId == step } ?? false)
         }?.id
     }

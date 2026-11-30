@@ -254,4 +254,13 @@ extension AppModel {
         guard let message = page.takeMessage() else { return }
         onSend(.sendThreadMessage(projectPath: page.projectPath, text: message.text, ideaId: message.ideaId))
     }
+
+    /// Sends `text` to the open page's thread as if typed there, leaving the composer's draft
+    /// as it is (the board's "Write the brief for step N"). False when it cannot be sent now.
+    @discardableResult
+    func sendThreadMessage(_ text: String) -> Bool {
+        guard canSendThreadMessage, let page = projectPage, text.utf8.count <= Self.threadMessageLimit else { return false }
+        onSend(.sendThreadMessage(projectPath: page.projectPath, text: text, ideaId: nil))
+        return true
+    }
 }

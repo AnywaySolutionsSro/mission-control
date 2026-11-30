@@ -315,6 +315,13 @@ public enum AssistantKeys {
         return ShortcutCatalog.intent(for: key, in: [scope])
     }
 
+    /// The SwiftUI shortcut of `intent`'s first key in `scope`, for a button that must answer it
+    /// in a sheet (where the window's key handling does not reach).
+    public static func keyboardShortcut(for intent: KeyIntent, in scope: Shortcut.Scope) -> KeyboardShortcut? {
+        ShortcutCatalog.all.first { $0.scope == scope && $0.intent == intent }
+            .map { KeyboardShortcut(KeyEquivalent($0.keys.key), modifiers: $0.keys.modifiers) }
+    }
+
     /// The hint of `intent`'s first key in `scope` ("↩", "X", "⌥↑").
     public static func hint(for intent: KeyIntent, in scope: Shortcut.Scope) -> String? {
         ShortcutCatalog.all.first { $0.scope == scope && $0.intent == intent }?.hint

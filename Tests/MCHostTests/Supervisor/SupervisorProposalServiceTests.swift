@@ -516,6 +516,8 @@ extension ServerMessage {
     @Test(.timeLimit(.minutes(1))) func recordsThatCannotBeKeptOrReadAreLogged() async throws {
         try await withProposalRig { r in
             #expect(await r.service.proposalReplies(for: [], in: r.path).isEmpty)
+            // The service made the table at its start: a view in its place breaks every read and write.
+            try r.store.rawDatabase.execute("DROP TABLE supervisor_proposals")
             try r.store.rawDatabase.execute("CREATE VIEW supervisor_proposals AS SELECT 1 AS id")
             let message = ThreadMessage(id: UUID(), projectPath: r.path, role: .supervisor, body: "x", at: r.clock.now, ideaId: nil,
                                         action: .saveNote(projectPath: r.path, text: "x"))
@@ -829,11 +831,11 @@ extension ServerMessage {
         let proof = try laptop.proof(.startBrief(proposalId: id, brief: 0, content: brief), at: harness.clock.now)
         #expect(await start(proof) == [])
         #expect(try harness.store.sessions().count == 1)
-        // A record the host does not hold signs as nothing any proof matches.
-        let unknown = UUID()
-        let statement = try await engine.presenceStatement(for: .startSession(
-            projectPath: harness.projectPath, prompt: "x", origin: StartOrigin(proposal: unknown, brief: 2)))
-        #expect(statement?.0 == .startBrief(proposalId: unknown, brief: 2, briefHash: ""))
+        // A record the host does not hold has no statement: the request is refused outright.
+        await #expect(throws: ToolRefusal(SupervisorService.unknownProposal)) {
+            try await engine.presenceStatement(for: .startSession(
+                projectPath: harness.projectPath, prompt: "x", origin: StartOrigin(proposal: UUID(), brief: 2)))
+        }
         #expect(try supervisor.storedBrief(id, index: 1) == nil)
     }
 

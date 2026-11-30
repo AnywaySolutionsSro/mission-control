@@ -13,8 +13,9 @@ extension AppModel {
         case .project: projectPage?.thread.map { ($0.id, $0.action) } ?? []
         }
         return messages.compactMap { message in
+            // A cheap test of the action's kind: no card model is built to walk the cards.
             guard let record = assistantCards.records[message.id], record.state == .open,
-                  assistantCard(messageId: message.id, action: message.action) != nil else { return nil }
+                  message.action.map(AssistantCardKind.isCard) == true else { return nil }
             return record.id
         }
     }
@@ -46,18 +47,25 @@ extension AppModel {
         return true
     }
 
-    /// Puts the keyboard on the card of record `id` (a key, or a click on the card).
-    public func focusCard(_ id: UUID, on surface: CardSurface) {
+    /// Puts the keyboard on the card of record `id` (a key, a click on the card, or the board's
+    /// Return); Escape there goes back to `origin`.
+    public func focusCard(_ id: UUID, on surface: CardSurface, from origin: AssistantCardStore.FocusOrigin = .composer) {
         assistantCards.focused = id
         assistantCards.focusedSurface = surface
+        assistantCards.focusOrigin = origin
         if surface == .panel { supervisorPanel.isFocused = false }
     }
 
-    /// Escape on a card: the keyboard goes back to its thread's composer.
+    /// Escape on a card: the keyboard goes back where it came from: the board, or the thread's
+    /// composer.
     public func leaveCard() {
         let surface = assistantCards.focusedSurface
         assistantCards.focused = nil
         assistantCards.focusedSurface = nil
+        if assistantCards.focusOrigin == .board, surface != nil {
+            assistantCards.focusOrigin = .composer
+            return takeBoard()
+        }
         switch surface {
         case .panel: supervisorPanel.isFocused = true
         case .project: projectPage?.focusComposer()
@@ -65,10 +73,21 @@ extension AppModel {
         }
     }
 
+    /// The card lost the keyboard to something else (a click elsewhere): it no longer holds it,
+    /// and its key hints go; nothing else moves.
+    public func cardLostFocus(_ id: UUID) {
+        guard assistantCards.focused == id else { return }
+        assistantCards.focused = nil
+        assistantCards.focusedSurface = nil
+        assistantCards.focusOrigin = .composer
+    }
+
     /// A key on the focused card: Return acts, `x` dismisses, Escape leaves. True when the
     /// key was the card's.
     public func cardKey(_ input: KeyInput) -> Bool {
         guard let id = assistantCards.focused else { return false }
+        // ⌥↑ / ⌥↓ on a card walk on through the thread's cards.
+        if let surface = assistantCards.focusedSurface, threadKey(input, on: surface) { return true }
         switch AssistantKeys.intent(for: input, in: .proposalCard) {
         case .cardPrimary: actOnCard(id)
         case .dismissCard: dismissCard(id)

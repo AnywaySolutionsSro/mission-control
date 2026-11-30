@@ -49,6 +49,8 @@ struct BoardView: View {
         }
         .onAppear { model.openBoard(projectPath: projectPath) }
         .onDisappear { model.closeBoard() }
+        // Another project's page in the same place: the board shows that project's goals.
+        .onChange(of: projectPath) { _, path in model.showBoard(projectPath: path) }
     }
 
     private var header: some View {

@@ -41,12 +41,42 @@ extension SupervisorService {
         }
     }
 
-    /// Why `revised` may not replace `original`: it changes the workflow or the step, or names
-    /// an effort with no model. (`SessionBrief` itself refuses another mode, an unknown agent
-    /// and anything over its bounds.)
+    static let revisionKeepsAgent = "an edited brief keeps its agent, model and effort"
+    static let revisionKeepsOpening = "an edited brief keeps the command its prompt opens with"
+    static let revisionHidden = "the edited text holds characters that would not be shown; type it again"
+
+    /// Why `revised` may not replace `original`, by the rules a proposed brief passes: it keeps
+    /// the workflow, step, agent, model and effort; its title is one clean line; its prompt is
+    /// clean text (unchanged by `SupervisorText.clean` and by the cards' sanitizer, trimmed) that keeps the command it
+    /// opened with, if any, and otherwise starts with no `/` and no combining mark.
     static func revisionRefusal(of original: SessionBrief, _ revised: SessionBrief) -> String? {
         guard revised.workflow == original.workflow, revised.stepId == original.stepId else { return revisionKeepsStep }
-        guard revised.effort == nil || revised.model != nil else { return SessionBriefCheck.effortNeedsModel }
+        guard revised.agent == original.agent, revised.model == original.model, revised.effort == original.effort else {
+            return revisionKeepsAgent
+        }
+        let title = TextSanitizer.plainResult(revised.title, maxLength: revised.title.utf8.count + 1)
+        guard SupervisorText.line(revised.title, maxBytes: BoardLimits.briefTitleBytes) == revised.title, !title.capped,
+              title.text == revised.title else { return revisionHidden }
+        return promptRefusal(revised.prompt, original: original)
+    }
+
+    /// The prompt's checks: the original's command (and the space after it) kept, then a body
+    /// as clean as a proposed prompt.
+    static func promptRefusal(_ prompt: String, original: SessionBrief) -> String? {
+        var body = Substring(prompt)
+        if original.prompt.hasPrefix("/") {
+            let command = String(original.prompt.prefix { $0 != " " }) + " "
+            guard prompt.hasPrefix(command) else { return revisionKeepsOpening }
+            body = body.dropFirst(command.count)
+        }
+        let text = String(body)
+        let clean = SupervisorText.clean(text, maxBytes: BoardLimits.promptBytes).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Also unchanged by the display sanitizer a card uses, so the client could show it whole.
+        let shown = TextSanitizer.multilineResult(text, maxBytes: text.utf8.count + 1)
+        guard clean.utf8.elementsEqual(text.utf8), !shown.capped, shown.text.utf8.elementsEqual(text.utf8) else { return revisionHidden }
+        guard let first = text.unicodeScalars.first else { return SessionBriefCheck.noPrompt }
+        guard first != "/" else { return SessionBriefCheck.leadingCommand }
+        guard first.properties.generalCategory != .nonspacingMark else { return SessionBriefCheck.leadingMark }
         return nil
     }
 }

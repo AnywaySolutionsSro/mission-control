@@ -153,6 +153,12 @@ public actor SupervisorService {
         } catch {
             log("supervisor: could not settle runs left in flight: \(error)")
         }
+        do {
+            // The proposal tables, revisions included, exist before any start reads them.
+            try ProposalStore(store: store).prepare()
+        } catch {
+            log("supervisor: could not prepare the proposal tables: \(error)")
+        }
         // The loop holds the service weakly: it ends with it.
         if let sleep = setup?.sleep {
             initiativeLoop.start { [weak self] in

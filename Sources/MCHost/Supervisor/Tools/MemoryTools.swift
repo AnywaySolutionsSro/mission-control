@@ -14,8 +14,8 @@ enum MemoryTools {
     static let stateRefusal = "that is state, not memory"
     static let secretRefusal = "that looks like a secret"
 
-    /// Whether the chat registry offers `propose_note_retire`. Off until a thread draws the
-    /// retire card (A6): a proposal the user can neither see nor act on is no proposal.
+    /// Whether the chat registry offers `propose_note_retire`: on, since the threads and the
+    /// panel draw the retire card.
     static let retiresNotes = true
 
     /// The group as the registry lists it.

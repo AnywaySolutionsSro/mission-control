@@ -11,6 +11,10 @@ public struct BriefSheetDraft: Equatable, Sendable, Identifiable {
     public var prompt: String
     public var mode: PermissionMode
     public var isolation: SessionIsolation
+    /// The edit was sent; the sheet waits for the Studio's answer, with the edits kept.
+    public internal(set) var submitting = false
+    /// Why the Studio refused the edit; the sheet stays open with what was typed.
+    public internal(set) var refusal: String?
 
     public var id: UUID { proposalId }
 
@@ -23,18 +27,30 @@ public struct BriefSheetDraft: Equatable, Sendable, Identifiable {
         isolation = brief.isolation
     }
 
-    /// The brief the sheet would start; nil when a field is out of its bounds.
+    /// The brief the sheet would start, title and prompt trimmed; nil when a field is out of
+    /// its bounds.
     var revised: SessionBrief? {
         SessionBrief(
-            title: title, prompt: prompt, workflow: original.workflow, agent: original.agent, model: original.model,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines), prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), workflow: original.workflow, agent: original.agent, model: original.model,
             effort: original.effort, mode: mode, isolation: isolation, stepId: original.stepId)
     }
 }
 
-/// One presence proof for the ticked briefs of a batch: the rows in the order it signed them.
+/// One presence proof for the ticked briefs of a batch: the rows in the order it signed them,
+/// and the rows that used it already.
 struct BatchProof: Equatable, Sendable {
     let rows: [Int]
     let proof: PresenceProof?
+    var used: Set<Int> = []
+
+    /// Seconds a batch proof is used for: inside the host's two minutes, with room for the link.
+    static let maxAge: TimeInterval = 90
+
+    /// Whether row `row` may start with this proof now: listed, not used, and fresh. Otherwise
+    /// the row is proven on its own again, so a retry never meets "already used".
+    func fits(_ row: Int, now: Date) -> Bool {
+        rows.contains(row) && !used.contains(row) && (proof.map { now.timeIntervalSince($0.signedAt) <= Self.maxAge } ?? true)
+    }
 }
 
 /// Starting what a brief card proposes (spec §6.1, §6.2). Every start carries the brief's
@@ -70,10 +86,14 @@ extension AppModel {
         rows.remove(index)
         assistantCards.briefStarts[id] = rows.isEmpty ? nil : rows
         let batch = assistantCards.batchProofs[id]
-        if rows.isEmpty {
+        let last = rows.isEmpty
+        // `sending` stays until the last start went (or its Touch ID was declined).
+        let finish = { [weak self] in
+            guard last, let self else { return }
             assistantCards.sending.remove(id)
             assistantCards.batchProofs[id] = nil
             assistantCards.revisions[id] = nil
+            if assistantCards.briefSheet?.proposalId == id { assistantCards.briefSheet = nil }
         }
         let start = { (proof: PresenceProof?, origin: StartOrigin) -> ClientMessage in
             .startSession(
@@ -81,11 +101,20 @@ extension AppModel {
                 effort: brief.effort, isolation: brief.isolation == .worktree ? .worktree : nil, proof: proof, origin: origin,
                 title: brief.title)
         }
-        if let batch, origin.revision == nil {
+        if let batch, origin.revision == nil, batch.fits(index, now: clock()) {
+            assistantCards.batchProofs[id]?.used.insert(index)
             onSend(start(batch.proof, origin.with(batch: batch.rows)))
+            finish()
             return true
         }
-        sendProven(.startBrief(proposalId: id, brief: index, content: brief), reason: Self.startReason) { start($0, origin) }
+        let statement = PresenceStatement.startBrief(proposalId: id, brief: index, content: brief)
+        prove(statement, reason: Self.startReason, declined: { [weak self] in
+            self?.assistantCards.refused(id)
+            self?.assistantCards.briefSheet = nil
+        }) { [weak self] proof in
+            self?.onSend(start(proof, origin))
+            finish()
+        }
         return true
     }
 
@@ -100,13 +129,24 @@ extension AppModel {
     /// "Edit…" on a brief card: the sheet opens with the brief as stored.
     public func openBriefSheet(_ id: UUID) {
         guard let record = assistantCards.record(id: id), availability(of: record) == .ready, hostServesAssistantEdits,
-              case .startBrief(let brief) = record.action else { return }
+              case .startBrief(let brief) = record.action,
+              let kind = assistantCard(messageId: record.messageId, action: record.action), canAct(kind, id: id) else { return }
         assistantCards.briefSheet = BriefSheetDraft(proposalId: id, brief: brief)
     }
 
     public func updateBriefSheet(_ draft: BriefSheetDraft) {
-        guard assistantCards.briefSheet?.proposalId == draft.proposalId, draft.original == assistantCards.briefSheet?.original else { return }
-        assistantCards.briefSheet = draft
+        guard let current = assistantCards.briefSheet, current.proposalId == draft.proposalId, draft.original == current.original,
+              !current.submitting else { return }
+        var next = draft
+        next.refusal = nil
+        assistantCards.briefSheet = next
+    }
+
+    /// The Studio refused the edit: the sheet stays open with what was typed, and says why.
+    func briefRevisionRefused(_ id: UUID, _ reason: String) {
+        guard assistantCards.briefSheet?.proposalId == id else { return }
+        assistantCards.briefSheet?.submitting = false
+        assistantCards.briefSheet?.refusal = reason
     }
 
     public func closeBriefSheet() {
@@ -114,10 +154,11 @@ extension AppModel {
     }
 
     /// Start on the sheet. Unedited, it is the card's own one-step start. Edited, the revision
-    /// is sent for the host to check and store; its draft then starts it. A field out of its
-    /// bounds keeps the sheet open.
+    /// is sent for the host to check and store; the sheet stays open (its fields held) until
+    /// the revision's draft starts it or the Studio refuses it. A field out of its bounds keeps
+    /// the sheet open.
     public func startBriefSheet() {
-        guard let draft = assistantCards.briefSheet, let revised = draft.revised else { return }
+        guard let draft = assistantCards.briefSheet, !draft.submitting, let revised = draft.revised else { return }
         let id = draft.proposalId
         guard revised != draft.original else {
             assistantCards.briefSheet = nil
@@ -125,7 +166,7 @@ extension AppModel {
         }
         guard let record = assistantCards.record(id: id), availability(of: record) == .ready,
               sendAssistant(.reviseBrief(proposalId: id, brief: 0, revised: revised)) else { return }
-        assistantCards.briefSheet = nil
+        assistantCards.briefSheet?.submitting = true
         assistantCards.revisions[id] = revised
         assistantCards.briefStarts[id] = [0]
         assistantCards.sending.insert(id)
