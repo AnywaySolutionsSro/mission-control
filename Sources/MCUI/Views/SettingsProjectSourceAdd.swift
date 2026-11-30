@@ -32,7 +32,7 @@ struct ProjectSourceAddPanel: View {
             if sources.currentPreview?.needsConfirmation == true {
                 SettingsRow(
                     title: "Use my whole home folder",
-                    detail: "Every repository and folder directly in your home folder is suggested."
+                    detail: "The repositories and other folders directly in your home folder are suggested, except its standard folders such as Documents."
                 ) {
                     SettingsSwitch(isOn: $sources.confirmsHome)
                 }

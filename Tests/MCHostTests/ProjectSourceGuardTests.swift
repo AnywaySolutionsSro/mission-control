@@ -101,7 +101,7 @@ import Testing
         // Projects have their own limit: a full list of them leaves room for folders.
         let projects = (0..<ProjectSourceLimits.maxProjects).map { ProjectSource(path: "/p/\($0)", kind: .project) }
         #expect(throws: Refusal.tooManyProjects) { try source("~/code/app", existing: sources + projects).get() }
-        #expect(try source("~/cad", existing: full.dropLast() + projects).get().source.kind == .folder)
+        #expect(try source("~/code", existing: full.dropLast() + projects).get().source.kind == .folder)
         #expect(throws: Refusal.missing) { try source("~/nothing").get() }
         for refusal in [Refusal.notAbsolute, .notPlain, .hidden, .wholeDisk, .system, .missing, .link, .notDirectory,
                         .notOwned, .network, .homeAsProject, .duplicate, .tooMany, .depth, .unconfirmedHome,
@@ -110,24 +110,38 @@ import Testing
         }
     }
 
-    /// PRJ1: Detect matches what a folder source would suggest: a folder whose only
-    /// subfolders are hidden or build and tool folders would suggest nothing, so it is one project.
-    @Test func detectIgnoresHiddenAndToolFoldersAsTheScannerDoes() throws {
+    /// PRJ1: Detect takes a folder without git for one project when it holds no repository
+    /// within the chosen depth, probed as a folder source would be.
+    @Test func detectTakesAFolderWithNoRepositoryWithinTheDepthForOneProject() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
-        try tree.folder("cad/followme/node_modules")
-        try tree.folder("cad/followme/__pycache__")
-        try tree.folder("cad/followme/.cache")
-        try tree.folder("cad/drawings/parts")
+        try tree.folder("cad/followme/drawings")
+        try tree.folder("cad/followme/exports")
+        try tree.folder("cad/holder/sub/repo", git: true)
+        try tree.folder("cad/direct/repo", git: true)
+        try tree.folder("cad/direct/node_modules/pkg", git: true)
+        try tree.folder("cad/tooled/node_modules/pkg", git: true)
         let checks = ProjectSourceGuard(home: tree.path)
         let sources = [ProjectSource(path: "~/cad")]
-        func detected(_ path: String) throws -> ProjectSourceKind {
-            try checks.checkSource(path, kind: nil, depth: nil, existing: sources).get().source.kind
+        func detected(_ path: String, depth: Int? = nil) throws -> ProjectSourceKind {
+            try checks.checkSource(path, kind: nil, depth: depth, existing: sources).get().source.kind
         }
-        #expect(try detected("~/cad/followme") == .project)
-        #expect(try detected("~/cad/drawings") == .folder)
+        for depth in [nil, 1, 2] {
+            #expect(try detected("~/cad/followme", depth: depth) == .project)
+            #expect(try detected("~/cad/direct", depth: depth) == .folder)
+            // A repository inside a tool folder is not one a source would find.
+            #expect(try detected("~/cad/tooled", depth: depth) == .project)
+        }
+        #expect(try detected("~/cad/holder") == .project)
+        #expect(try detected("~/cad/holder", depth: 2) == .folder)
+        // A folder that can't be looked through stays a folder of projects.
+        let locked = try tree.folder("cad/locked")
+        #expect(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o755) }
+        #expect(try detected("~/cad/locked") == .folder)
+        #expect(ProjectScanner(sources: []).holdsRepository(tree.root.appendingPathComponent("nowhere"), levels: 1) == nil)
         // Browsing still lists every visible folder.
-        #expect(checks.browse("~/cad/followme").names == ["__pycache__", "node_modules"])
+        #expect(checks.browse("~/cad/direct").names == ["node_modules", "repo"])
     }
 
     @Test func browsingListsFolderNamesOnly() throws {

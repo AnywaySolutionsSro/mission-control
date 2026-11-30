@@ -31,7 +31,8 @@ With **2 levels**, a folder that holds repositories is looked inside, and only i
 ### What is never suggested
 
 - A **git worktree** of another project: a folder whose `.git` is a file pointing into another repository's `worktrees` folder.
-- A folder that mostly holds such worktrees, for example a folder of checkouts like `octopod-wt`, and anything inside it.
+- A folder that mostly holds such worktrees, for example a folder of checkouts like `octopod-wt`, and anything inside it. Build and tool folders beside the worktrees don't count.
+- A folder whose `.git` isn't git's own: a link, or a file git didn't write. Nothing inside it is suggested either.
 - Octopod's own session worktrees.
 - A hidden folder, and build or tool folders: `node_modules`, `.build`, `build`, `dist`, `target`, `DerivedData`, `Pods`, `__pycache__`, `.next`, `venv` and `.venv`. Nothing inside them is suggested either.
 - A folder that holds git repositories within the source's levels: its repositories are suggested instead.
@@ -68,7 +69,7 @@ Each source's row shows what it suggests, for example "Folder · 2 levels · 12 
 1. Press **Add Source or Project…**.
 2. Type the folder in **Path on the Studio** (for example `~/code`), or press **Choose…**. While you type, the field suggests folders that exist there.
 3. Pick the kind: **Detect**, **Folder of projects** or **Project**. For a folder of projects, pick **1 level** or **2 levels**. With 2 levels, a folder that isn't a repository is looked inside for repositories.
-   - **Detect** treats a git repository, or a folder without subfolders, as a project, and anything else as a folder of projects. Hidden subfolders and build or tool folders (such as `node_modules` or `__pycache__`) don't count as subfolders here.
+   - **Detect** treats a folder as a project when it is a git repository, or when it holds no git repository within the levels you picked. For example `~/cad/followme`, holding `drawings` and `exports`, is a project. A folder with a repository within those levels is a folder of projects, and so is your home folder. Repositories inside hidden, build or tool folders (such as `node_modules`) don't count. A folder of plain projects with no repositories, such as `~/cad`, is detected as one project: pick **Folder of projects** for it.
 4. Read the preview line, for example "This would suggest 5 projects: api, web, …", or "No projects there yet: nothing to suggest."
 5. Press **Add Source**.
 
@@ -94,7 +95,7 @@ The first time the Studio starts with this version, it keeps as projects the fol
 
 ## Projects without git
 
-A project doesn't need to be a git repository. Add it from its suggestion, or by its path with **Project** as its kind: **Detect** only treats a folder without git as a project when it has no subfolders (hidden, build and tool folders aside). Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
+A project doesn't need to be a git repository. Add it from its suggestion, or by its path with **Project** as its kind: **Detect** treats a folder without git as a project when it holds no git repository within the levels you picked. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
 
 ## Where projects appear
 

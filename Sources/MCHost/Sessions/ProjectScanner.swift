@@ -44,6 +44,7 @@ public struct ProjectScanner: Sendable {
     private let unsuggested: Set<String>
     private let attributes: @Sendable (URL) throws -> URLResourceValues
     private let mountFlags: @Sendable (String) -> UInt32?
+    private let worktreeContainer: @Sendable (String) -> Bool
     private let budget: Int
 
     /// `excluded` are folders nothing inside of which is ever suggested; `unsuggested` are
@@ -58,6 +59,7 @@ public struct ProjectScanner: Sendable {
         unsuggested: [String] = [],
         attributes: @escaping @Sendable (URL) throws -> URLResourceValues,
         mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
+        worktreeContainer: @escaping @Sendable (String) -> Bool = ProjectScanner.isWorktreeContainer,
         budget: Int = maxScanned
     ) {
         self.entries = sources
@@ -65,7 +67,24 @@ public struct ProjectScanner: Sendable {
         self.unsuggested = Set(unsuggested.map(Self.resolved))
         self.attributes = attributes
         self.mountFlags = mountFlags
+        self.worktreeContainer = worktreeContainer
         self.budget = budget
+    }
+
+    /// A folder of mostly linked worktrees, build and tool folders aside (PRJ1): a folder
+    /// of checkouts with a `node_modules` beside them is still one.
+    @Sendable static func isWorktreeContainer(_ path: String) -> Bool {
+        ProjectMarker.isWorktreeContainer(path, ignoring: toolFolders)
+    }
+
+    /// Whether `folder` holds a repository within `levels`, looked for as inside a source's
+    /// plain folder (Detect, PRJ1); nil when it can't be listed or the budget ran out first.
+    func holdsRepository(_ folder: URL, levels: Int) -> Bool? {
+        var state = ScanState(budget: budget)
+        var found: [Candidate] = []
+        guard collectRepositories(in: folder, levels: levels, into: &found, state: &state) else { return nil }
+        if !found.isEmpty { return true }
+        return state.exhausted ? nil : false
     }
 
     @Sendable static func readAttributes(_ url: URL) throws -> URLResourceValues {
@@ -131,7 +150,7 @@ public struct ProjectScanner: Sendable {
         guard let children = children(of: folder) else { return false }
         for child in children {
             guard state.spend() else { break }
-            guard let marker = suggestible(child) else { continue }
+            guard let marker = folderMarker(child), !worktreeContainer(child.path) else { continue }
             let offered = !unsuggested.contains(Self.resolved(child.path))
             guard marker == .unmarked else {
                 if offered { found.append(candidate(child, marker: marker)) }
@@ -154,7 +173,10 @@ public struct ProjectScanner: Sendable {
         guard let children = children(of: folder) else { return false }
         for child in children {
             guard state.spend() else { break }
-            guard let marker = suggestible(child) else { continue }
+            // A last-level plain folder is neither suggested nor looked inside: no container check.
+            guard let marker = folderMarker(child), marker == .repository || levels > 1,
+                  !worktreeContainer(child.path)
+            else { continue }
             if marker == .repository {
                 found.append(candidate(child, marker: marker))
             } else if levels > 1 {
@@ -174,14 +196,18 @@ public struct ProjectScanner: Sendable {
 
     /// The marker of `child` (from a listing that skips hidden entries) when it may be
     /// suggested or looked inside: a real folder, not a build or tool folder, not excluded,
-    /// not a linked worktree, and not a folder of mostly worktrees. Nil otherwise.
-    private func suggestible(_ child: URL) -> ProjectMarker? {
+    /// not a linked worktree, and not a folder whose `.git` is no marker (a link, a FIFO, an
+    /// unreadable, oversized or foreign file: fails closed). Nil otherwise. The caller
+    /// checks for a folder of worktrees where the answer matters.
+    private func folderMarker(_ child: URL) -> ProjectMarker? {
         guard !Self.toolFolders.contains(child.lastPathComponent), let values = try? attributes(child),
               Self.isRealDirectory(values), !isExcluded(child.path)
         else { return nil }
-        let marker = ProjectMarker.of(child.path)
-        guard marker != .linkedWorktree, !ProjectMarker.isWorktreeContainer(child.path) else { return nil }
-        return marker
+        switch ProjectMarker.of(child.path) {
+        case .repository: return .repository
+        case .unmarked where !ProjectMarker.hasDotGit(child.path): return .unmarked
+        case .unmarked, .linkedWorktree: return nil
+        }
     }
 
     /// Inside one of `excluded`, wherever links on the way lead.
@@ -190,9 +216,9 @@ public struct ProjectScanner: Sendable {
         return excluded.contains { real == $0 || real.hasPrefix($0 + "/") }
     }
 
+    /// `hasGit` is the marker's: a `.git` that isn't git's own is no repository.
     private func candidate(_ url: URL, marker: ProjectMarker) -> Candidate {
-        let hasGit = marker == .repository || FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path)
-        return Candidate(url: url, identity: Self.identity(of: url.path), hasGit: hasGit)
+        Candidate(url: url, identity: Self.identity(of: url.path), hasGit: marker == .repository)
     }
 
     static func sorted(_ projects: [ProjectInfo]) -> [ProjectInfo] {

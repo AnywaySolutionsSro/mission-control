@@ -102,16 +102,22 @@ struct ProjectSourceGuard: Sendable {
         if let same = existing.first(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) {
             return .failure(same.kind == .project ? .alreadyProject : .duplicate)
         }
-        // Detected: a repository, or a folder with no folder inside that a folder source
-        // would suggest or look into (hidden and build or tool folders don't count), is one project.
-        let isOneProject = FileManager.default.fileExists(atPath: checked.expanded + "/.git")
-            || !childFolders(of: checked.expanded).contains { !ProjectScanner.toolFolders.contains($0) }
-        let kind = kind ?? (isOneProject && !checked.isHome ? .project : .folder)
+        let kind = kind ?? detectedKind(checked, depth: depth)
         if let refusal = kind == .project ? projectRefusal(checked, existing: existing) : folderRefusal(existing) {
             return .failure(refusal)
         }
         let source = ProjectSource(path: checked.stored, kind: kind, depth: kind == .project ? 1 : depth)
         return .success((source, checked.isHome))
+    }
+
+    /// Detect (PRJ1): a repository is one project, and so is a folder without git that holds
+    /// no repository within `depth`, probed as a folder source's plain folder is. Anything
+    /// else (the home folder, or a folder that can't be looked through) is a folder of projects.
+    private func detectedKind(_ checked: Checked, depth: Int) -> ProjectSourceKind {
+        guard !checked.isHome else { return .folder }
+        if FileManager.default.fileExists(atPath: checked.expanded + "/.git") { return .project }
+        let probe = ProjectScanner(sources: [], excluded: refusedTrees)
+        return probe.holdsRepository(URL(fileURLWithPath: checked.expanded), levels: depth) == false ? .project : .folder
     }
 
     private func folderRefusal(_ existing: [ProjectSource]) -> Refusal? {

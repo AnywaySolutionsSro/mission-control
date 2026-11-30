@@ -203,7 +203,8 @@ import Testing
     @Test func aLaptopNeedsAProofForEveryChange() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
-        try tree.folder("code/inner")
+        // A repository inside: Detect takes `~/code` for a folder of projects.
+        try tree.folder("code/inner", git: true)
         let laptop = LaptopKey()
         let client = ClientOutbox()
         client.setPresence(.remote(key: laptop.raw))
