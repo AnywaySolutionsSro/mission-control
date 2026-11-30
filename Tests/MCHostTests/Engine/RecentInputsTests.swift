@@ -90,6 +90,60 @@ import Testing
         #expect(agent.calls.inputs.count == 1)
     }
 
+    /// A waiting repeat whose caller gives up (its task is cancelled) is let go at once with
+    /// no answer: it never hangs until the first send returns, and the send is not disturbed.
+    @Test func aCancelledRepeatStopsWaiting() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let agent = try #require(drivers.last)
+        let gate = AsyncStream<Void>.makeStream()
+        agent.sendGate = { for await _ in gate.stream { return } }
+        let c = UUID()
+        let first = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { agent.calls.inputs.count == 1 })
+        let repeated = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { await h.engine.repeatWaiterCount(c) == 1 })
+        let patient = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { await h.engine.repeatWaiterCount(c) == 2 })
+        repeated.cancel()
+        #expect(await eventually { await h.engine.repeatWaiterCount(c) == 1 })
+        gate.continuation.yield()
+        let delivered = [ServerMessage.inputState(sessionId: id, clientId: c, state: .delivered)]
+        #expect(await first.value == delivered)
+        #expect(await repeated.value == [])
+        // The repeat still waiting is not let go with it: it gets the send's answer.
+        #expect(await patient.value == delivered)
+        #expect(agent.calls.inputs.count == 1)
+    }
+
+    /// A repeat that is already cancelled when it arrives does not wait at all.
+    @Test func aRepeatCancelledBeforeItArrivesDoesNotWait() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let agent = try #require(drivers.last)
+        let gate = AsyncStream<Void>.makeStream()
+        agent.sendGate = { for await _ in gate.stream { return } }
+        let c = UUID()
+        let first = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { agent.calls.inputs.count == 1 })
+        let engine = h.engine
+        let answered = Mutex(false)
+        let repeated = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let reply = await engine.handle(.sendText(sessionId: id, text: "x", clientId: c))
+            answered.withLock { $0 = true }
+            return reply
+        }
+        // The gate opens only after this: a repeat that waited would fail here, not hang.
+        #expect(await eventually { answered.withLock { $0 } })
+        #expect(await engine.repeatWaiterCount(c) == 0)
+        gate.continuation.yield()
+        #expect(await repeated.value == [])
+        #expect(await first.value == [.inputState(sessionId: id, clientId: c, state: .delivered)])
+    }
+
     @Test func aRepeatIsAnsweredFromMemoryWhateverBecameOfTheSession() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }

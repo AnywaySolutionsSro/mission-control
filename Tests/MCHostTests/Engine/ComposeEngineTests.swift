@@ -179,7 +179,9 @@ import Testing
         #expect(await h.status(id) == .idle)
     }
 
-    /// A repeat that arrives while the first send is still under way is acknowledged as waiting.
+    /// A repeat from another connection while the first send is still under way is not sent
+    /// again and is not answered yet: the send's answer reaches that connection when it returns.
+    /// (A repeat without a connection waits for that answer instead: `RecentInputsTests`.)
     @Test func aRepeatDuringTheSendWaits() async throws {
         let agent = ComposeAgent()
         let (h, _) = try await composeHarness([agent])
@@ -187,13 +189,17 @@ import Testing
         let id = try await h.start()
         let clientId = UUID()
         let engine = h.engine
+        let (first, second) = (ClientOutbox(), ClientOutbox())
         let repeated = Mutex<[ServerMessage]?>(nil)
         agent.whileSending = {
-            let reply = await engine.handle(.sendText(sessionId: id, text: "again", clientId: clientId))
+            let reply = await engine.handle(.sendText(sessionId: id, text: "again", clientId: clientId), client: second)
             repeated.withLock { $0 = reply }
         }
-        _ = await send(h, id, "once", clientId: clientId)
-        #expect(repeated.withLock { $0 } == [.inputState(sessionId: id, clientId: clientId, state: .queued)])
+        let delivered = ServerMessage.inputState(sessionId: id, clientId: clientId, state: .delivered)
+        #expect(await send(h, id, "once", clientId: clientId, client: first) == [delivered])
+        #expect(repeated.withLock { $0 } == [])
+        #expect(await received(second) == [delivered])
+        #expect(await received(first).isEmpty)
         #expect(agent.calls.inputs.count == 1)
     }
 

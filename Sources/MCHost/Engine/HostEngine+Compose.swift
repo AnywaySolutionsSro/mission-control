@@ -11,7 +11,8 @@ import MCProtocol
 ///   timed out is the one exception (below).
 /// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`). The repeating
 ///   connection is bound to the message too: a send still under way answers it as well (a
-///   repeat with no connection waits for that answer), and so does the agent's later word.
+///   repeat with no connection waits for that answer, or until its caller is cancelled), and
+///   so does the agent's later word.
 /// - What the agent later says about a message (`AgentEvent.inputState`) goes to the
 ///   open connections that sent or repeated it, and to no other.
 /// - A write that timed out may still have landed: it is answered "may not have been sent",
@@ -54,7 +55,7 @@ extension HostEngine {
            let repeated = compose.inputs.repeatAnswer(clientId, sessionId: message.sessionId, client: client) {
             // Without a connection to answer later, the repeat waits for the first send's answer.
             guard repeated == .underWay, client == nil else { return answer(repeated, to: message, clientId: clientId) }
-            return await withCheckedContinuation { compose.repeatWaiters[clientId, default: []].append($0) }
+            return await awaitFirstAnswer(clientId)
         }
         let found: SessionInfo?
         do {
@@ -118,7 +119,32 @@ extension HostEngine {
         for repeater in compose.inputs[clientId]?.clients ?? [] where repeater !== client {
             replies.forEach { repeater.send($0) }
         }
-        compose.repeatWaiters.removeValue(forKey: clientId)?.forEach { $0.resume(returning: replies) }
+        compose.repeatWaiters.removeValue(forKey: clientId)?.forEach { $0.continuation.resume(returning: replies) }
+    }
+
+    /// A repeat without a connection waits for the first send's answer. A caller that gives up
+    /// (its task is cancelled) is let go at once with no answer, so it never waits past its
+    /// own cancellation on a send that cannot return (one repeated from inside that send, say).
+    private func awaitFirstAnswer(_ clientId: UUID) async -> [ServerMessage] {
+        let waiter = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                compose.repeatWaiters[clientId, default: []].append(.init(id: waiter, continuation: continuation))
+                // Cancelled before it waited: the handler below may already have found nothing.
+                if Task.isCancelled { releaseRepeatWaiter(waiter, of: clientId) }
+            }
+        } onCancel: {
+            Task { await self.releaseRepeatWaiter(waiter, of: clientId) }
+        }
+    }
+
+    /// Lets the waiting repeat `waiter` go with no answer, if it still waits.
+    private func releaseRepeatWaiter(_ waiter: UUID, of clientId: UUID) {
+        guard var waiting = compose.repeatWaiters[clientId],
+              let index = waiting.firstIndex(where: { $0.id == waiter }) else { return }
+        let released = waiting.remove(at: index)
+        compose.repeatWaiters[clientId] = waiting.isEmpty ? nil : waiting
+        released.continuation.resume(returning: [])
     }
 
     /// Hands the message to the session's agent, started first when it has none.
