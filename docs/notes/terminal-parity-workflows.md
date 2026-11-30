@@ -12,8 +12,9 @@ byte, and no row, sent message or decision is lost or doubled.
 
 ## The workflows
 
-Status is the last local run with fakes against `swift build` products (2026-11-30),
-with logging `claude` and `codex` shims first on the invoking `PATH`: neither was called.
+Status is the last local run with fakes against `swift build` products (2026-11-30,
+`PARITY_APPROVAL_WAIT=5`), with logging `claude` and `codex` shims first on the invoking
+`PATH`: neither was called. Result: 17 passed, 8 skipped, 0 failed; the script exited 0.
 
 | # | Workflow | Case in the script | Status |
 |---|---|---|---|
@@ -25,7 +26,7 @@ with logging `claude` and `codex` shims first on the invoking `PATH`: neither wa
 | 2 | Deny with a note | `permission-deny.agentscript`, asking | passes |
 | 2 | Approve for the session | `permission-allow.agentscript`, asking, scope `session` | passes |
 | 2 | Answer a question | `question.agentscript` | passes |
-| 2 | Approve a plan (continue in `acceptEdits`); deny the second | `plan.agentscript` | passes |
+| 2 | Approve a plan (continue in `acceptEdits`); deny the second | `plan.agentscript` with a reply before its result | passes |
 | 2 | An approval that waits ten minutes | `permission-allow.agentscript`, asking, `PARITY_APPROVAL_WAIT` (600 s; the local run used 5) | passes |
 | 3 | Compact | `compact.agentscript` | passes |
 | 3 | A background task ending by itself | none | skipped: `codex/background.agentscript` is a driver-level fragment (Swift suites) |
@@ -50,6 +51,19 @@ messages to the agent and the same decisions.
 
 "Asking" means the fixture's `echo hi` is replaced by `npm publish`: the rules allow
 `echo hi` by themselves, so the recorded fixtures would never ask the user.
+
+The client has a presence key, as the MacBook has after setup, and signs every approval
+with it. The host refuses a remote approval of a flagged request ("npm publish"), of one
+"for this session" and of a plan without that signature ("Not done: this laptop has no
+approval key on the Studio."), and the agent then never gets its answer.
+
+The plan case adds a reply ("planned") before the recorded turn's result: its two plans
+are approval cards, so the recorded turn leaves the timeline empty, and an empty control
+run proves nothing. In the crash case the resumed agent (started with `--resume`) plays
+only the handshake.
+
+The script exits 1 when any case fails, and keeps the failed cases' dumps (the log names
+the folder); `scripts/terminal-parity-selftest.sh` checks that.
 
 A case fails when `fake-agent.py` leaves its script (exit 2, 3 or 4: the host wrote a line
 the script did not expect, or the agent's input closed while a line was still expected),
@@ -80,6 +94,9 @@ scripts/terminal-parity.sh --app build/Octopod.app/Contents/MacOS/Octopod \
    the owner at install" above.
 3. `OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live-after --host <studio>` compares and
    fails on any difference. Nothing may change them.
+
+The two-hour real-speed soak, `OCTOPOD_SOAK=1 scripts/soak.sh`, is also for the owner at
+install time; it has not been run here.
 
 `~/.claude.json` is not checked: the CLI itself rewrites it on every run (its project list
 and counters), so its md5 changes whatever Octopod does.

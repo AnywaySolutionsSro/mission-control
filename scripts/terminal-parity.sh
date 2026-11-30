@@ -46,6 +46,7 @@ WORKFLOWS=()
 PASSED=()
 SKIPPED=()
 FAILED=()
+FAILURES=0
 
 # --- one run -------------------------------------------------------------------------
 
@@ -116,11 +117,20 @@ pending_decision() {
         | jq -r '.event._1.decisionCreated._0.id'
 }
 
+# Answers decision $1. An approval carries a presence proof signed by the run's key, as the
+# MacBook's does after Touch ID: the host refuses a remote approval of a request the rules
+# flag, or one "for this session", without it.
 decide() {
-    local id=$1 verdict=$2 message=${3:-} scope=${4:-once} mode=${5:-}
+    local id=$1 verdict=$2 message=${3:-} scope=${4:-once} mode=${5:-} proof=null record
+    if [[ $verdict == allow ]]; then
+        record="$(ph_await ".event._1.decisionCreated._0 | select(.id == \"$id\")" | jq -c '.event._1.decisionCreated._0')"
+        [[ -n "$record" ]] || ph_fail "no decision $id to approve"
+        proof="$(ph_approval_proof "$record" "$scope" "$mode")"
+    fi
     ph_send "$(jq -cn --arg i "$id" --arg v "$verdict" --arg m "$message" --arg s "$scope" --arg w "$mode" \
+        --argjson p "$proof" \
         '{decide: {id: $i, verdict: $v, message: (if $m == "" then null else $m end), scope: $s,
-          switchMode: (if $w == "" then null else $w end)}}')"
+          switchMode: (if $w == "" then null else $w end), proof: $p}}')"
 }
 
 # The id of the $2-th distinct decision created for session $1 (1-based).
@@ -141,16 +151,17 @@ send_text() {
 }
 
 # Runs one case once: a fresh root, the fake agent, the host, the client; then the case's
-# body ($3, with $4 = "control" or "disrupted"); then the timeline dump into $2.
+# body ($3, with $4 = "control" or "disrupted"); then the timeline dump into $2. The agent
+# replays $5, or $6 when the host resumes its conversation.
 run_once() {
-    local agent=$1 dump=$2 body=$3 mode=$4 script=$5
+    local agent=$1 dump=$2 body=$3 mode=$4 script=$5 resumed=${6:-$5}
     # A subshell: its own root, and its own cleanup however it ends.
     trap ph_cleanup EXIT
     ph_init
     # The host learns its projects when it starts.
     PROJECT="$(ph_project demo)"
     ph_write_config "$PROJECT"
-    ph_fake_agent "$agent" "$script"
+    ph_fake_agent "$agent" "$script" "$resumed"
     ph_fake_agent "$([[ $agent == claude ]] && echo codex || echo claude)" "$FIXTURES/claude/handshake.agentscript"
     ph_start_host
     ph_connect
@@ -189,7 +200,7 @@ count_messages() {
         | if type == "string" then . else tojson end' "$PH_WORK/agent-in.log" 2>/dev/null \
         | sort | uniq -c | sed 's/^ */user-line /'
     sort "$PH_WORK/agent-exits" 2>/dev/null | sed 's/^/agent-exit /'
-    jq -cR 'fromjson? | .event._1.decisionResolved._0 // empty | "\(.id) \(.status)"' "$PH_WORK/out" | sort -u \
+    jq -rR 'fromjson? | .event._1.decisionResolved._0 // empty | "\(.id) \(.status)"' "$PH_WORK/out" | sort -u \
         | awk '{ n[$2]++ } END { for (s in n) print "decisions-" s, n[s] }' | sort
 }
 
@@ -210,13 +221,14 @@ compare() {
         && cmp -s "$control.counts" "$run.counts"
 }
 
-# A case: its name, agent, agentscript and body. Runs control and disrupted, and records it.
+# A case: its name, agent, agentscript, body, and the agentscript of a resumed agent (if
+# not the same). Runs control and disrupted, and records it.
 case_run() {
-    local name=$1 agent=$2 script=$3 body=$4 out
+    local name=$1 agent=$2 script=$3 body=$4 resumed=${5:-$3} out
     [[ -f "$script" ]] || { SKIPPED+=("$name: no agentscript $script"); return 0; }
     out="$(mktemp -d "$CASES/dumps.XXXXXX")"
-    if (run_once "$agent" "$out/control.json" "$body" control "$script") \
-        && (run_once "$agent" "$out/disrupted.json" "$body" disrupted "$script") \
+    if (run_once "$agent" "$out/control.json" "$body" control "$script" "$resumed") \
+        && (run_once "$agent" "$out/disrupted.json" "$body" disrupted "$script" "$resumed") \
         && compare "$out/control.json" "$out/disrupted.json"; then
         PASSED+=("$name")
         ph_log "PASS $name"
@@ -449,6 +461,32 @@ PY
     printf '%s\n' "$copy"
 }
 
+# plan.agentscript with a reply before its result. The recorded plan turn shows nothing in
+# the timeline (its two plans are approval cards), and an empty control run proves nothing.
+plan_with_reply() {
+    local copy="$CASES/plan-reply.agentscript"
+    python3 -I - "$1" > "$copy" <<'PY'
+import json, sys
+steps = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+reply = {"send": {"type": "assistant", "message": {"model": "claude-opus-5-5", "id": "msg_p1", "type": "message",
+        "role": "assistant", "content": [{"type": "text", "text": "planned"}]}, "parent_tool_use_id": None,
+        "session_id": "${SESSION}", "uuid": "00000000-0000-4000-8000-0000000000d1"}}
+for step in steps:
+    if step.get("send", {}).get("type") == "result":
+        print(json.dumps(reply, separators=(",", ":")))
+    print(json.dumps(step, separators=(",", ":")))
+PY
+    printf '%s\n' "$copy"
+}
+
+# turn.agentscript's handshake alone: the resumed agent after a crash, which the host
+# starts with `--resume` and which then waits for the user.
+handshake_only() {
+    local copy="$CASES/turn-resumed.agentscript"
+    sed -n 1,3p "$1" > "$copy"
+    printf '%s\n' "$copy"
+}
+
 # turn.agentscript whose agent is killed (SIGKILL) right after the message, mid-turn.
 crashing() {
     local copy="$CASES/turn-crash.agentscript"
@@ -477,7 +515,7 @@ workflow() {
         case_run "2 deny with a note" claude "$(asking "$c/permission-deny.agentscript")" body_deny_note
         case_run "2 approve for the session" claude "$(asking "$c/permission-allow.agentscript")" body_approve_session
         case_run "2 answer a question" claude "$c/question.agentscript" body_question
-        case_run "2 approve a plan" claude "$c/plan.agentscript" body_plan
+        case_run "2 approve a plan" claude "$(plan_with_reply "$c/plan.agentscript")" body_plan
         case_run "2 an approval that waits" claude "$(asking "$c/permission-allow.agentscript")" body_approval_waits ;;
     3)
         case_run "3 compact" claude "$c/compact.agentscript" body_compact
@@ -495,7 +533,8 @@ workflow() {
         fi ;;
     6) case_run "6 three link drops; send while disconnected" claude "$(slowed "$c/inject.agentscript" 1500)" body_link_drops ;;
     7)
-        case_run "7 the agent crashes; resume" claude "$(crashing "$c/turn.agentscript")" body_crash_resume
+        case_run "7 the agent crashes; resume" claude "$(crashing "$c/turn.agentscript")" body_crash_resume \
+            "$(handshake_only "$c/turn.agentscript")"
         skip "7 logged out; sign in; continue" "codex/login.agentscript is $fragment"
         skip "7 a rate limit; continue after" "no agentscript of a rejected rate limit yet" ;;
     8)
@@ -594,14 +633,20 @@ main() {
     local line
     for line in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do ph_log "skipped: $line"; done
     for line in "${FAILED[@]+"${FAILED[@]}"}"; do ph_log "failed: $line"; done
-    (( ${#FAILED[@]} == 0 ))
+    if (( ${#FAILED[@]} )); then
+        FAILURES=${#FAILED[@]}
+        ph_log "FAILED: ${#FAILED[@]} case(s); their dumps are kept in $CASES"
+        exit 1
+    fi
 }
 
 # The cases' scratch folder goes with the run (kept with --keep); each run's own root is
 # cleaned by its subshell.
 finish() {
     local status=$?
-    if [[ -n "$CASES" && "$(basename "$CASES")" == mc-parity-cases.* && -z "$KEEP" ]]; then
+    # However the script ends, a failed case makes it fail.
+    (( FAILURES == 0 )) || (( status != 0 )) || status=1
+    if [[ -n "$CASES" && "$(basename "$CASES")" == mc-parity-cases.* && -z "$KEEP" && $FAILURES == 0 ]]; then
         rm -rf -- "$CASES"
     fi
     ph_cleanup "$status"

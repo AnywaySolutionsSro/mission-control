@@ -29,6 +29,7 @@ PH_SERVER=""
 PH_HOST_PID=""
 PH_RELAY_PID=""
 PH_RELAY_SERIAL=0
+PH_PRESENCE=""
 
 ph_log() { printf '%s: %s\n' "$PH_NAME" "$*"; }
 
@@ -70,6 +71,7 @@ ph_init() {
     # Links to this machine's tmux and git, so the host finds them without their folders.
     ln -s "$(command -v tmux)" "$PH_WORK/tools/tmux"
     ln -s "$(command -v git)" "$PH_WORK/tools/git"
+    ph_presence_key
     local socket="$PH_ROOT/control.sock"
     (( ${#socket} <= PH_MAX_SOCKET_PATH )) || ph_fail "temp path too long for a Unix socket: $socket"
 }
@@ -117,11 +119,13 @@ ph_write_config() {
 #   $PH_WORK/agent-in.log, and appends its exit status to
 #   $PH_WORK/agent-exits: 2 (a malformed script), 3 (the host wrote a line the script did not
 #   expect) and 4 (input closed early) mean the case did not play as written;
+# - started with `--resume` and given $3, it replays $3 instead: what the agent does when the
+#   host resumes its conversation (after a crash, say);
 # - the inventory's probes (`--version`, `claude auth status --json`, `codex login status`,
 #   `codex debug models`) are answered and noted in $PH_WORK/probes.log;
 # - anything else is noted in $PH_WORK/other.log and fails, and the case fails with it.
 ph_fake_agent() {
-    local name=$1 script=$2 version structured arms
+    local name=$1 script=$2 resumed=${3:-$2} version structured arms
     if [[ "$name" == claude ]]; then
         version="2.1.332 (Claude Code)"
         structured="--input-format"
@@ -147,9 +151,20 @@ STANDIN
         cat <<STANDIN
     *) note other "\$*"; exit 1 ;;
 esac
-# Every line from the host is noted in agent-in.log on its way to the script.
-/usr/bin/tee -a '$PH_WORK/agent-in.log' | /usr/bin/python3 -I '$PWD/scripts/fake-agent.py' --script '$script' "\$@" 2>>'$PH_WORK/agent.err'
+# Every line from the host is noted in agent-in.log on its way to the script. tee runs in
+# the background through a FIFO, not as a pipeline: the stand-in then ends as soon as the
+# script does (an exit, a signal), as the real agent would. In a pipeline it waited for tee,
+# which waits for the host's next line, so an agent that died stayed alive to the host.
+script='$script'
+case " \$* " in *" --resume "*) script='$resumed' ;; esac
+fifo='$PH_WORK/agent-in.'\$\$
+/usr/bin/mkfifo -m 600 "\$fifo"
+exec 3<&0
+/usr/bin/tee -a '$PH_WORK/agent-in.log' <&3 > "\$fifo" 2>>'$PH_WORK/agent.err' &
+exec 3<&-
+/usr/bin/python3 -I '$PWD/scripts/fake-agent.py' --script "\$script" "\$@" < "\$fifo" 2>>'$PH_WORK/agent.err'
 status=\$?
+/bin/rm -f "\$fifo"
 echo "$name \$status" >> '$PH_WORK/agent-exits'
 exit \$status
 STANDIN
@@ -216,6 +231,42 @@ ph_kill_host() {
 
 # --- the client, through mc-relay ---------------------------------------------------
 
+# The run's presence key, as the MacBook's (W4-SEC2, `PresenceStatement`): a P-256 key in
+# the run's folder, whose public half mc-relay is given with `--presence`, as the MacBook's
+# `authorized_keys` line gives it. The host refuses a remote approval of a request the
+# rules flag, or one "for this session", unless it carries a fresh signature by this key.
+ph_presence_key() {
+    local pem="$PH_WORK/presence.pem"
+    (umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "$pem" 2>/dev/null) \
+        || ph_fail "could not make a presence key"
+    # The SubjectPublicKeyInfo ends with the point 04‖X‖Y; the key travels as X‖Y, base64url.
+    PH_PRESENCE="$(openssl ec -in "$pem" -pubout -outform DER 2>/dev/null | tail -c 64 | base64 | tr '+/' '-_' | tr -d '=\n')"
+    [[ ${#PH_PRESENCE} == 86 ]] || ph_fail "unexpected presence key: ${#PH_PRESENCE} characters"
+}
+
+# The proof (JSON) for approving decision record $1 (its JSON, as decisionCreated sent it)
+# with scope $2 (once | session) and switch mode $3 (or ""), as
+# `PresenceStatement.approve(_:scope:form:switchMode:)` and `message(signedAt:)` build it.
+ph_approval_proof() {
+    local record=$1 scope=$2 mode=$3 lines message signed_at signature
+    lines="$(python3 -I -c '
+import datetime, hashlib, json, sys, time
+record, scope, mode = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+signed = record["detail"] + "".join("\0" + note for note in record["notes"])
+if scope == "session" or mode:
+    signed += "\0".join(["\0\1extras", "session" if scope == "session" else "once", mode, ""])
+seconds = int(time.time())
+digest = hashlib.sha256(signed.encode("utf-8")).hexdigest()
+print("|".join(["mc-presence-1", "approve", record["id"].lower(), digest, str(seconds)]))
+print(datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+' "$record" "$scope" "$mode")" || ph_fail "could not build a presence statement"
+    message="$(sed -n 1p <<<"$lines")"
+    signed_at="$(sed -n 2p <<<"$lines")"
+    signature="$(printf '%s' "$message" | openssl dgst -sha256 -sign "$PH_WORK/presence.pem" | base64 | tr -d '\n')"
+    [[ -n "$signature" ]] || ph_fail "could not sign a presence statement"
+    jq -cn --arg t "$signed_at" --arg s "$signature" '{signedAt: $t, signature: $s}'
+}
+
 # One connection through the installed mc-relay, run as sshd runs it for the MacBook's key.
 # Lines go in through a FIFO held open on fd 3; every line out is appended to $PH_WORK/out.
 ph_connect() {
@@ -225,7 +276,7 @@ ph_connect() {
     rm -f "$PH_WORK/in"
     mkfifo -m 600 "$PH_WORK/in"
     SSH_CONNECTION="100.64.0.9 50000 100.64.0.1 22" SSH_ORIGINAL_COMMAND="nc -U '$PH_ROOT/control.sock'" \
-        "$relay" --socket "$PH_ROOT/control.sock" < "$PH_WORK/in" >> "$PH_WORK/out" 2>>"$PH_WORK/relay.err" &
+        "$relay" --socket "$PH_ROOT/control.sock" --presence "$PH_PRESENCE" < "$PH_WORK/in" >> "$PH_WORK/out" 2>>"$PH_WORK/relay.err" &
     PH_RELAY_PID=$!
     exec 3> "$PH_WORK/in"
     ph_send "{\"hello\":{\"cursor\":null,\"features\":$(ph_features)}}"
