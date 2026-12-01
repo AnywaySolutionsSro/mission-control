@@ -110,3 +110,7 @@ Added 2026-12-01. Not scheduled.
 - **Counters can grow without a writer.** When no log folder can be made, `RenderProbe.sizings` grows while diagnostics stay on (`Sources/MCUI/App/PerfDiagnostics.swift:71`). Reset once a second regardless.
 - **The log line is written on the main thread** (`PerfDiagnostics.swift:74` calls `RotatingLogFile.write`). Move it to a background queue, so a slow disk can't show up as a long frame in its own log.
 - **`ScrollFeelTests` 8.3 ms per-frame budget** (`Tests/MCUITests/Feel/ScrollFeelTests.swift:135`) may flake under gate load. If it does, measure the median frame.
+- **From the FEEL4 review (2026-12-01):**
+  - **A log folder that already exists with another mode fails silently.** If `~/Library/Logs/Octopod` has a mode other than 0700, `HostPaths.secureDirectory` refuses it and no file appears (`Sources/MCUI/App/DiagnosticsLog.swift:59`). Show a "can't write" state in Settings, or name the fix in troubleshooting.
+  - **A role change keeps writing to the old folder.** The diagnostics writer's folder is fixed when the switch turns on (`AppShell.startDiagnostics`). Rebuild it when the role changes.
+  - **`RowHoverTests` relies on SwiftUI internals.** It reads private `State` type names through `Mirror`. It also needs a real hover behaviour test (highlight on enter, clear on exit).
