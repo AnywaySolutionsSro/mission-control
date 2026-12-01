@@ -18,6 +18,8 @@ final class ShellRig {
     let appEvents = NotificationCenter()
     /// Never the real Keychain.
     let keys = FakeAPIKeyStore()
+    /// Records Settings' Show in Finder; never Finder itself.
+    let revealer = RevealRecorder()
     var activations = 0
     var runtimes: [(HostPaths, URL?, Bool)] = []
 
@@ -71,7 +73,9 @@ final class ShellRig {
             appEvents: appEvents,
             log: log,
             sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),
-            sessionDefaults: SessionDefaults(defaults: scratch.defaults)
+            sessionDefaults: SessionDefaults(defaults: scratch.defaults),
+            userLogs: root.base.appendingPathComponent("user-logs"),
+            revealer: revealer
         )
     }
 }

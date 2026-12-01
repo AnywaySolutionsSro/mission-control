@@ -11,7 +11,8 @@ import Testing
 /// for nothing, and fits a 120 Hz frame. The app's own path, as in `IdleClientTests`: a
 /// `HostConnection` over a pretend link (`IdleStudio`) into an `AppCoordinator` and the
 /// window's `RootView`, its hosting view sizing the window's minimum as the app's does
-/// (`sizingOptions = [.minSize]`). A `RenderProbe` counts.
+/// (`sizingOptions = [.minSize]`), in a stack as the `Window` scene holds it (FEEL4: the
+/// stack asks the root's alignment guides). A `RenderProbe` counts.
 @MainActor
 @Suite(.testWindows, .serialized)
 struct ScrollFeelTests {
@@ -67,7 +68,7 @@ struct ScrollFeelTests {
         model.probe = probe
         model.openLiveView(sessionId: session.id)
         let host = LayoutCountingHost(
-            rootView: AnyView(
+            rootView: MinimumSizeTests.inSceneStack(
                 RootView(model: model, terminalHost: remote ? IdleClientTests.studio : nil)
                     .environment(\.terminalLauncher, .inert)
                     .environment(\.terminalSurface, .preview)

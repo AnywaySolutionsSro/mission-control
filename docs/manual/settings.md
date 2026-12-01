@@ -10,7 +10,7 @@ While the laptop is locked, Settings shows only the lock screen.
 - **Appearance › Tool steps**: whether tool steps in the conversation start **Collapsed** or **Expanded**.
 - **Role**: this Mac's role, and **Change Role…** (see [First run and roles](first-run-and-roles.md)).
 - On the Studio, **Studio** and **Remote access readiness** (see [Health and housekeeping](health-and-housekeeping.md#keep-the-studio-available)).
-- **Troubleshooting › Performance diagnostics**: off unless you turn it on. While on, Octopod writes a short summary of what the window does, once a second, to `client-perf.log` (see [Troubleshooting](troubleshooting.md#scrolling-is-choppy-or-the-laptop-runs-hot)).
+- **Troubleshooting › Performance diagnostics**: off unless you turn it on. While on, Octopod writes a short summary of what the window does, once a second, to `client-perf.log`. The log's place shows under the switch, with **Show in Finder** (see [Troubleshooting](troubleshooting.md#scrolling-is-choppy-or-the-laptop-runs-hot)).
 
 ![Settings › General](../../Tests/MCUITests/__Snapshots__/SettingsViewTests/general.settings-general-light.png)
 

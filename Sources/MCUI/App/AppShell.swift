@@ -66,6 +66,11 @@ public struct AppEnvironment {
     public var access: AccessEnvironment?
     /// Where downloaded artifacts go: `Downloads/Octopod` in the user's home for the app.
     public var downloadRoot: URL
+    /// Where `client-perf.log` goes while the host's logs folder is not in use:
+    /// `~/Library/Logs/Octopod` in the app (`DiagnosticsLog`); nil writes no log.
+    public var userLogs: URL?
+    /// Shows files in Finder (Settings' **Show in Finder**); nil shows nothing.
+    public var revealer: (any ArtifactRevealing)?
 
     public init(
         store: RoleStore,
@@ -98,8 +103,12 @@ public struct AppEnvironment {
         observeActivity: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
         installUndoKey: @escaping @MainActor (AppModel) -> Any? = { _ in nil },
         removeUndoKey: @escaping @MainActor (Any) -> Void = { _ in },
-        access: AccessEnvironment? = nil
+        access: AccessEnvironment? = nil,
+        userLogs: URL? = nil,
+        revealer: (any ArtifactRevealing)? = nil
     ) {
+        self.userLogs = userLogs
+        self.revealer = revealer
         self.installUndoKey = installUndoKey
         self.downloadRoot = downloadRoot
         self.removeUndoKey = removeUndoKey
@@ -247,6 +256,8 @@ public final class AppShell {
     @ObservationIgnored public private(set) var settings: AppSettings!
     /// Performance diagnostics (`client-perf.log`), on while the setting is.
     @ObservationIgnored public private(set) var diagnostics: PerfDiagnostics!
+    /// Where the diagnostics log is written (`DiagnosticsLog`).
+    @ObservationIgnored public private(set) var diagnosticsLog: DiagnosticsLog!
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
     /// The supervisor's API key, while this Mac runs the host (which owns the key).
@@ -292,7 +303,7 @@ public final class AppShell {
         )
         model.toolSteps = settings.toolSteps
         settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
-        startDiagnostics(logs: try? environment.options.get().paths.logsDir)
+        startDiagnostics()
         model.attention.use(store: store.preferences.attentionMarks)
         let preferences = store.preferences
         model.supervisorPage.useGoalsColumnPreference(collapsed: preferences.supervisorGoalsHidden) {
@@ -332,11 +343,16 @@ public final class AppShell {
 
     public var versionLabel: String { environment.versionLabel }
 
-    /// Performance diagnostics, writing to `logs` (nowhere when the launch failed), on as
-    /// the setting says.
-    private func startDiagnostics(logs: URL?) {
+    /// Performance diagnostics, on as the setting says, writing to the host's logs folder
+    /// while this Mac runs the host and to the user's logs folder otherwise (`DiagnosticsLog`).
+    private func startDiagnostics() {
+        let store = environment.store
+        let log = DiagnosticsLog(
+            hostLogs: try? environment.options.get().paths.logsDir, userLogs: environment.userLogs,
+            role: { [weak self] in self?.role ?? store.role }, home: environment.home, revealer: environment.revealer)
+        diagnosticsLog = log
         let diagnostics = PerfDiagnostics(
-            model: model, makeWriter: { logs.map(PerfDiagnostics.logWriter(directory:)) },
+            model: model, makeWriter: { log.writer() },
             link: { [weak self] in PerfDiagnostics.linkName(isRemote: self?.terminalHost != nil) })
         self.diagnostics = diagnostics
         settings.onDiagnosticsChange = { diagnostics.set(on: $0) }
