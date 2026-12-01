@@ -391,8 +391,11 @@ struct DiagnosticsSettingTests {
     @Test func theDefaultsKeyTurnsThemOnAtLaunchEvenWithoutAFolder() throws {
         let rig = try ShellRig()
         AppPreferences(defaults: rig.scratch.defaults).performanceDiagnostics = true
-        let shell = AppShell(environment: rig.environment(options: .failure(.invalidHostRoot)))
+        var environment = rig.environment(options: .failure(.invalidHostRoot))
+        environment.userLogs = nil
+        let shell = AppShell(environment: environment)
         #expect(shell.diagnostics.isOn)
+        #expect(shell.diagnosticsLog.folder == nil, "no folder: counting without a log")
         #expect(shell.diagnostics.context(RenderProbe()).link == "local")
         #expect(AppPreferences.performanceDiagnosticsKey == "MissionControl.performanceDiagnostics")
         #expect(PerfDiagnostics.linkName(isRemote: true) == "remote")
