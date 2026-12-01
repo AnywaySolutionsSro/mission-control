@@ -174,7 +174,10 @@ extension AppEnvironment {
                 UndoKeyMonitor.install(for: model) { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
             },
             removeUndoKey: { NSEvent.removeMonitor($0) },
-            access: LiveSystem.access()
+            access: LiveSystem.access(),
+            userLogs: DiagnosticsLog.userLogsFolder(
+                library: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]),
+            revealer: NSWorkspace.shared
         )
     }
 }

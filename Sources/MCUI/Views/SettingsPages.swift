@@ -32,12 +32,42 @@ struct GeneralSettingsPage: View {
             SettingsCard(title: "Troubleshooting") {
                 SettingsRow(
                     title: "Performance diagnostics",
-                    detail: "Write a summary of what the window does, once a second, to client-perf.log in Octopod’s logs folder."
+                    detail: "Write a summary of what the window does, once a second, to client-perf.log."
                 ) {
                     SettingsSwitch(isOn: $settings.performanceDiagnostics)
                 }
+                if let path = shell.diagnosticsLog.displayPath {
+                    DiagnosticsLogRow(path: path, log: shell.diagnosticsLog)
+                }
             }
         }
+    }
+}
+
+/// Where the diagnostics log is (`DiagnosticsLog`), with **Show in Finder**.
+struct DiagnosticsLogRow: View {
+    let path: String
+    let log: DiagnosticsLog
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Text(verbatim: path)
+                .font(Typography.monoSmall)
+                .foregroundStyle(Palette.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: Metrics.md)
+            Button(action: reveal) {
+                PillLabel(title: "Show in Finder", symbol: "folder", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+        }
+    }
+
+    func reveal() {
+        log.reveal()
     }
 }
 

@@ -87,15 +87,22 @@ struct ObservedWriteTests {
         #expect(pointer.update(true))
         #expect(!Self.invalidates({ _ = pointer.isInside }, by: { pointer.set(true) }))
         #expect(pointer.isInside)
+    }
+
+    /// A hover reader's own state is written only when the pointer comes or goes.
+    @Test func aHoverIsWrittenOnlyWhenItChanges() {
+        var inside = false
+        let state = Binding(get: { inside }, set: { inside = $0 })
         let probe = RenderProbe()
-        let write = HoverWrite(pointer: pointer, probe: probe)
+        let write = HoverWrite(isInside: state, probe: probe)
+        write.apply(false)
+        #expect(probe.writes.isEmpty, "already outside: nothing written")
         write.apply(true)
-        #expect(probe.writes.isEmpty, "already inside: nothing written")
-        write.apply(false)
-        write.apply(false)
+        write.apply(true)
+        #expect(inside)
         #expect(probe.writes[.hover] == 1)
-        HoverWrite(pointer: pointer, probe: nil).apply(true)
-        #expect(pointer.isInside)
+        HoverWrite(isInside: state, probe: nil).apply(false)
+        #expect(!inside)
     }
 }
 
@@ -384,22 +391,101 @@ struct DiagnosticsSettingTests {
     @Test func theDefaultsKeyTurnsThemOnAtLaunchEvenWithoutAFolder() throws {
         let rig = try ShellRig()
         AppPreferences(defaults: rig.scratch.defaults).performanceDiagnostics = true
-        let shell = AppShell(environment: rig.environment(options: .failure(.invalidHostRoot)))
+        var environment = rig.environment(options: .failure(.invalidHostRoot))
+        environment.userLogs = nil
+        let shell = AppShell(environment: environment)
         #expect(shell.diagnostics.isOn)
+        #expect(shell.diagnosticsLog.folder == nil, "no folder: counting without a log")
         #expect(shell.diagnostics.context(RenderProbe()).link == "local")
         #expect(AppPreferences.performanceDiagnosticsKey == "MissionControl.performanceDiagnostics")
         #expect(PerfDiagnostics.linkName(isRemote: true) == "remote")
     }
 
-    /// On in the app, the first line reaches the log in the data folder's logs a second later.
+    /// On in the app before a role runs the host (as on a laptop), the first line reaches
+    /// `client-perf.log` in the user's logs folder a second later: the folder 0700, the
+    /// file 0600. Settings shows where, with the home folder as `~`.
     @Test(.timeLimit(.minutes(15))) func theAppsDiagnosticsWriteTheirLog() async throws {
         let rig = try ShellRig()
-        let shell = AppShell(environment: rig.environment())
+        var environment = rig.environment()
+        environment.home = rig.root.base.path
+        let shell = AppShell(environment: environment)
+        #expect(shell.role == nil)
+        let folder = rig.root.base.appendingPathComponent("user-logs")
+        #expect(shell.diagnosticsLog.folder == folder)
+        #expect(shell.diagnosticsLog.displayPath == "~/user-logs/client-perf.log")
         shell.settings.performanceDiagnostics = true
-        let log = rig.root.paths.logsDir.appendingPathComponent("client-perf.log")
+        let log = folder.appendingPathComponent("client-perf.log")
         #expect(await eventually { FileManager.default.fileExists(atPath: log.path) })
         #expect(try String(contentsOf: log, encoding: .utf8).contains(" page="))
         shell.settings.performanceDiagnostics = false
+        let folderMode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+        let fileMode = try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions] as? Int
+        #expect(folderMode == 0o700 && fileMode == 0o600)
+        #expect(!FileManager.default.fileExists(atPath: rig.root.paths.logsDir.appendingPathComponent("client-perf.log").path))
+    }
+
+    /// The host's logs folder while this Mac runs the host; the user's otherwise (a laptop,
+    /// no role yet, or no host folder); nowhere without either.
+    @Test func theLogGoesToTheHostsFolderOnlyWhereTheHostRuns() {
+        let host = URL(fileURLWithPath: "/nonexistent/root/logs")
+        let user = DiagnosticsLog.userLogsFolder(library: URL(fileURLWithPath: "/nonexistent/Library"))
+        #expect(user.path == "/nonexistent/Library/Logs/Octopod")
+        #expect(DiagnosticsLog.folder(role: .host, hostLogs: host, userLogs: user) == host)
+        #expect(DiagnosticsLog.folder(role: .both, hostLogs: host, userLogs: user) == host)
+        #expect(DiagnosticsLog.folder(role: .client, hostLogs: host, userLogs: user) == user)
+        #expect(DiagnosticsLog.folder(role: nil, hostLogs: host, userLogs: user) == user)
+        #expect(DiagnosticsLog.folder(role: .both, hostLogs: nil, userLogs: user) == user)
+        #expect(DiagnosticsLog.folder(role: .client, hostLogs: host, userLogs: nil) == nil)
+        let nowhere = DiagnosticsLog(hostLogs: nil, userLogs: nil, role: { .client }, home: "/Users/someone", revealer: nil)
+        #expect(nowhere.file == nil && nowhere.displayPath == nil && nowhere.writer() == nil)
+        #expect(DiagnosticsLog.display("/Users/someone/Library/Logs/Octopod/client-perf.log", home: "/Users/someone")
+            == "~/Library/Logs/Octopod/client-perf.log")
+        #expect(DiagnosticsLog.display("/Users/someone-else/x.log", home: "/Users/someone") == "/Users/someone-else/x.log")
+        #expect(DiagnosticsLog.display("/x.log", home: "/") == "/x.log")
+        #expect(DiagnosticsLog.display("/x.log", home: "") == "/x.log")
+    }
+
+    /// The running role decides: a Studio's shell writes beside the host's own log.
+    @Test func aStudioWritesBesideTheHostsLog() async throws {
+        let rig = try ShellRig()
+        rig.store.save(role: .both, clientConfig: nil)
+        let shell = AppShell(environment: rig.environment())
+        #expect(shell.role == .both)
+        #expect(shell.diagnosticsLog.folder == rig.root.paths.logsDir)
+        await shell.shutdown()
+    }
+
+    /// Show in Finder selects the log, or its folder before the first line, or the folder
+    /// above before the folder exists; with nothing there (or no revealer) nothing opens.
+    @Test func showInFinderSelectsTheLogOrTheNearestFolder() {
+        let revealer = RevealRecorder()
+        let log = DiagnosticsLog(
+            hostLogs: nil, userLogs: URL(fileURLWithPath: "/nonexistent/Logs/Octopod"), role: { nil }, home: "",
+            revealer: revealer)
+        let file = "/nonexistent/Logs/Octopod/client-perf.log"
+        for existing in [[file, "/nonexistent/Logs/Octopod"], ["/nonexistent/Logs/Octopod"], ["/nonexistent/Logs"], []] {
+            log.reveal(fileExists: existing.contains)
+        }
+        #expect(revealer.revealed.map { $0.map(\.path) } == [[file], ["/nonexistent/Logs/Octopod"], ["/nonexistent/Logs"]])
+        DiagnosticsLog(hostLogs: nil, userLogs: nil, role: { nil }, home: "", revealer: revealer).reveal(fileExists: { _ in true })
+        DiagnosticsLog(hostLogs: nil, userLogs: URL(fileURLWithPath: "/nonexistent"), role: { nil }, home: "", revealer: nil)
+            .reveal(fileExists: { _ in true })
+        #expect(revealer.revealed.count == 3)
+    }
+
+    /// Settings shows the log's path beside the switch, and its button reveals it (here the
+    /// folder above the log's, since neither exists yet).
+    @Test func settingsShowsTheLogAndRevealsIt() throws {
+        let rig = try ShellRig()
+        var environment = rig.environment()
+        environment.home = rig.root.base.path
+        let shell = AppShell(environment: environment)
+        let page = NSHostingView(rootView: GeneralSettingsPage(shell: shell, settings: shell.settings))
+        page.frame = CGRect(x: 0, y: 0, width: 640, height: 900)
+        page.layoutSubtreeIfNeeded()
+        let path = try #require(shell.diagnosticsLog.displayPath)
+        DiagnosticsLogRow(path: path, log: shell.diagnosticsLog).reveal()
+        #expect(rig.revealer.revealed.map { $0.map { $0.resolvingSymlinksInPath().path } } == [[rig.root.base.resolvingSymlinksInPath().path]])
     }
 
     /// While on, the window carries the frame meter (and the probe); off, neither.

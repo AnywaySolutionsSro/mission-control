@@ -853,12 +853,27 @@ the viewport to the host. What scrolling did cost, and what changed:
   It places the content centred with the bounds' size. `RootView` holds 960 × 620
   (`RootView.minimumSize`), `ShellView`'s other phases 760 × 560 (`ShellView.minimumSize`).
   The window's `contentMinSize` stays the same, and the window resizes and zooms as before.
+- **The minimum question asks no alignment of the content (FEEL4).** The `Window` scene
+  holds the root in a stack, and while answering the minimum the stack asks the root for
+  its alignment guides. The `Layout` protocol's default `explicitAlignment` places the
+  subviews to find theirs, which still laid the whole window out at the minimum size on
+  every pass. `WindowMinimum` implements both `explicitAlignment(of:in:proposal:subviews:cache:)`
+  methods (horizontal and vertical) and returns nil, so the stack uses its default guide and
+  nothing is sized or placed. The conversation's own containers (`HeldWidth`, `SizingProbe`)
+  keep the default: they are asked their guides only at the size they were just laid out
+  at, which SwiftUI answers from its cache.
 - **Scrolling writes observed state only when something shown changes.**
   `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)` writes the store's
   `follower` only when it changes (following stops or starts, the pill comes or goes). The
   list keeps its raw geometry in `ConversationList.Seen`, a reference that is never
-  observed. `SidebarPointer.update` (the pointer over a `HoverReader` or a sidebar element)
-  writes only a change. A changed follower draws `ConversationBody` and the list, never the
+  observed. `SidebarPointer.update` (the pointer over a sidebar element) writes only a
+  change.
+- **A row's hover is its own state (FEEL4).** `HoverReader`
+  (`Sources/MCUI/Views/Session/Interactions.swift`: the copy button on a bubble, tool
+  capsules, icon buttons) keeps the pointer in a `@State` Bool, written through `HoverWrite`
+  only when it changes. Rows that pass under a still pointer while scrolling write no
+  observed object: an `@Observable` write ran a whole-window transaction from inside
+  `onHover`. `SidebarPointer` is only the sidebar's (`SidebarHoverSurface`). A changed follower draws `ConversationBody` and the list, never the
   session view, header, Git chip, project badge, composer or sidebar.
 - **The artifact chips' refresh writes only what changed.** Each reply's
   `MentionedArtifactChips` asks the Studio to list the session's files when the reply names
@@ -872,7 +887,8 @@ the viewport to the host. What scrolling did cost, and what changed:
   on the `HostConnection` actor.
 
 `Tests/MCUITests/Feel/ScrollFeelTests.swift` hosts `RootView` as the app does (the hosting
-view's `sizingOptions` is `[.minSize]`) behind `AppCoordinator` and a `HostConnection` over
+view's `sizingOptions` is `[.minSize]`, and the root sits in a stack, as in the `Window`
+scene) behind `AppCoordinator` and a `HostConnection` over
 `IdleStudio`, with 400 items (replies with headings, lists and code blocks), and scrolls the
 list's clip view by 60 pt per frame. It asserts, at 1× and 2× and for a remote and a local
 link: no `body` evaluation of the sidebar, board, session view, header, Git chip, project
@@ -908,8 +924,15 @@ saved as `MissionControl.performanceDiagnostics`; also a launch argument,
   own rate (`NSScreen.maximumFramesPerSecond`; 60 off screen). A gap over 1.5 frame
   budgets is a frame over budget.
 - Each second `PerfReport.line` (`Sources/MCUI/Model/Feel/PerfReport.swift`) writes one
-  line to `client-perf.log` in the data folder's `logs` (`RotatingLogFile`, two files of
-  1 MiB) and the counts start again. Fields, in order: `page`, `link` (`remote` or
+  line to `client-perf.log` (`RotatingLogFile`, two files of 1 MiB) and the counts start
+  again. `DiagnosticsLog` (`Sources/MCUI/App/DiagnosticsLog.swift`) picks the folder: the
+  host's `logs` in the data folder while this Mac's role runs the host (the running role,
+  else the saved one), and otherwise (a laptop client, or no role yet) the user's logs
+  folder, `~/Library/Logs/Octopod` (`AppEnvironment.userLogs`, set by the app). The folder
+  is created 0700 and the file 0600 on the first write. Settings shows the file's path
+  under the switch (`DiagnosticsLogRow`, home as `~`) with **Show in Finder**
+  (`AppEnvironment.revealer`), which selects the file, or the nearest folder before it
+  exists. Fields, in order: `page`, `link` (`remote` or
   `local`), `window` (size and backing scale), `display` (Hz), `budget`, `frames`,
   `overBudget`, `longest`, `layouts`, `layoutTime`, `minSizes`, `minSizeTime`, `scrolls`,
   `timelineApplies`, `writes`, `bodies`, `sent`, `received`, `items`, `answerTime`. Counted

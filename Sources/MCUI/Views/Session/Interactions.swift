@@ -43,33 +43,38 @@ extension EnvironmentValues {
 }
 
 /// Tracks the pointer over its content and fades `isHovered` in (none under Reduce Motion).
+///
+/// The pointer is this view's own `@State` (FEEL4): conversation rows pass under a still
+/// pointer while scrolling, and each row's hover changes only that row. It never goes
+/// through an observed object (`SidebarPointer` is the sidebar's), whose write would start a
+/// transaction for the whole window.
 struct HoverReader<Content: View>: View {
     @ViewBuilder let content: (Bool) -> Content
-    @State private var pointer = SidebarPointer()
+    @State private var isInside = false
     @Environment(\.hoverPreview) private var preview
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.renderProbe) private var probe
 
     var body: some View {
         let _ = probe?.note(.hoverReader)
-        let isHovered = pointer.isInside || preview
+        let isHovered = isInside || preview
         content(isHovered)
-            .onHover(perform: HoverWrite(pointer: pointer, probe: probe).apply)
+            .onHover(perform: HoverWrite(isInside: $isInside, probe: probe).apply)
             .animation(Motion.hover(reduceMotion: reduceMotion), value: isHovered)
     }
 }
 
-/// The pointer came or went over a `HoverReader`: written only when that changes what is
-/// shown, and counted (performance diagnostics).
+/// The pointer came or went over a `HoverReader`: written to its own state only when that
+/// changes what is shown, and counted (performance diagnostics).
 @MainActor
 struct HoverWrite {
-    let pointer: SidebarPointer
+    let isInside: Binding<Bool>
     let probe: RenderProbe?
 
     func apply(_ inside: Bool) {
-        if pointer.update(inside) {
-            probe?.noteWrite(.hover)
-        }
+        guard inside != isInside.wrappedValue else { return }
+        isInside.wrappedValue = inside
+        probe?.noteWrite(.hover)
     }
 }
 

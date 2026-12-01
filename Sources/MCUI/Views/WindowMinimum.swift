@@ -11,6 +11,12 @@ import SwiftUI
 /// size (a nil proposal) asks the content. The content is placed centred in the bounds,
 /// with the bounds' size, as the frame did.
 ///
+/// It has no alignment guides of its own (FEEL4). The app's `Window` scene puts the root in
+/// a stack, and the stack asks it for its guides while answering the minimum question. The
+/// `Layout` protocol's default answer places the subviews to find theirs, which laid the
+/// whole window out at the minimum size on every pass; nil (the stack's default guide)
+/// measures nothing.
+///
 /// With a `RenderProbe` (performance diagnostics, tests) it counts its layout passes and the
 /// minimum-size questions, and times both.
 struct WindowMinimum: Layout {
@@ -37,6 +43,18 @@ struct WindowMinimum: Layout {
             let elapsed = ContinuousClock.now - start
             MainActor.assumeIsolated { probe.noteRootLayout(took: elapsed) }
         }
+    }
+
+    func explicitAlignment(
+        of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        nil
     }
 
     /// The size for `proposal`: each dimension at least `minimum`, the proposal's own when
