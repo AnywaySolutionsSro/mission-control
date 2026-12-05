@@ -123,6 +123,7 @@ real_speed() {
     write_script $(( MINUTES * 60 / 14 + 10 )) "$PH_WORK/soak.agentscript"
     ph_fake_agent claude "$PH_WORK/soak.agentscript"
     ph_fake_agent codex "$PWD/Tests/MCHostTests/Fixtures/agentscript/claude/handshake.agentscript"
+    # shellcheck disable=SC2119 # ph_start_host takes no arguments here.
     ph_start_host
     ph_connect
     local turn=1 ended=0 worked=0 started next_sample=1 wanted=$(( MINUTES * 60 / 16 ))

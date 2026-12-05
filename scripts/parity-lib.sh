@@ -364,7 +364,7 @@ ph_cleanup() {
         sleep 0.5
         pkill -KILL -f -- "$folder/" 2>/dev/null || true
     fi
-    [[ -n "$PH_SERVER" ]] && tmux -L "$PH_SERVER" kill-server 2>/dev/null || true
+    if [[ -n "$PH_SERVER" ]]; then tmux -L "$PH_SERVER" kill-server 2>/dev/null || true; fi
     local tmux_socket
     tmux_socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$PH_SERVER"
     [[ -n "$PH_SERVER" && -S "$tmux_socket" ]] && rm -f -- "$tmux_socket"

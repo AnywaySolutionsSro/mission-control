@@ -27,7 +27,7 @@ fail() {
     # failed self-test leaves nothing behind either.
     [[ -z "$check" ]] || kill -KILL -- "-$check" 2>/dev/null || true
     for file in "$WORK"/*.pid; do
-        [[ -s "$file" ]] && kill -KILL "$(cat "$file")" 2>/dev/null || true
+        if [[ -s "$file" ]]; then kill -KILL "$(cat "$file")" 2>/dev/null || true; fi
     done
     exit 1
 }

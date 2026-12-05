@@ -266,5 +266,5 @@ fi
 rm -rf "$APP"
 mv "$staged_app" "$APP"
 
-kind="$(is_dev && echo ", dev" || true)"
+kind="$(if is_dev; then echo ", dev"; fi)"
 echo "build-app: built $(pwd)/$APP ($VERSION, build $BUILD, identity $SIGN_IDENTITY$kind)"
