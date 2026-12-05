@@ -167,6 +167,9 @@ public final class AppModel {
     /// Recent commands (by request id) and control claims (by message id), so one refused
     /// for a wake can be sent again.
     var wakeResends: [UUID: (sessionId: String, message: ClientMessage)] = [:]
+    /// The last start sent unsigned with a prompt: signed and sent again when the host answers
+    /// that its prompt needs Touch ID (`proveText`).
+    var textStartResend: (path: String, prompt: String, statement: PresenceStatement, make: @MainActor (PresenceProof?) -> ClientMessage)?
     /// The sessions in a terminal at the last host event: a session leaving it is noticed.
     @ObservationIgnored var terminalSessions: Set<String> = []
     /// The open panel and each panel's last content (`AppModel+Handoff`).

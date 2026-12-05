@@ -107,7 +107,20 @@ extension AppModel {
         page.markStarted(target)
         // A host that serves grants claims the message once, against a grant and other clients.
         guard hostFeatures.contains(.grants) else { return onSend(.sendText(sessionId: reply.sessionId, text: reply.text)) }
-        onSend(.sendProposedReply(messageId: messageId, projectPath: page.projectPath, text: reply.text))
+        sendReply(messageId, projectPath: page.projectPath, reply: (reply.sessionId, reply.text), signing: false)
+    }
+
+    /// Sends a proposed message's claim: signed with Touch ID, the exact text shown, when the
+    /// text needs a proof (`TextPresence`) or `signing` (the host asked for one); a declined
+    /// prompt frees the card.
+    func sendReply(_ messageId: UUID, projectPath: String, reply: (sessionId: String, text: String), signing: Bool) {
+        let make: @MainActor @Sendable (PresenceProof?) -> ClientMessage = { proof in
+            .sendProposedReply(messageId: messageId, projectPath: projectPath, text: reply.text, proof: proof)
+        }
+        guard signing || textNeedsPresence(reply.text, sessionId: reply.sessionId) else { return onSend(make(nil)) }
+        sendProven(.message(sessionId: reply.sessionId, text: reply.text), reason: Self.textReason(reply.text), declined: { [weak self] in
+            self?.projectPage?.unmarkStarted(.message(messageId))
+        }, make)
     }
 
     /// The host refused a proposed message's send: its card can be used again, unless the host

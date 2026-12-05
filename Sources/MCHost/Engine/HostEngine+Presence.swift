@@ -1,4 +1,5 @@
 import Foundation
+import MCCore
 import MCProtocol
 
 /// Host-side proof of presence (W4-SEC2, R1 cross-cutting): which client messages are
@@ -73,13 +74,17 @@ extension HostEngine {
         case .runCommand(let sessionId, let command, let proof, _):
             // A store that cannot say which agent it is asks for a proof all the same.
             let agent: AgentKind
+            var textNeeds = false
             do {
                 guard let found = try session(sessionId) else { return nil }
                 agent = found.agent
+                // A compact's instructions, a goal or a custom review's request reach the agent
+                // as text: proven as a laptop's message would be (`TextPresence`, SEC3).
+                textNeeds = TextPresence.text(of: command).map { sessionTextNeedsPresence($0, session: found) } ?? false
             } catch {
                 agent = .unknown
             }
-            guard Self.commandNeedsPresence(command, agent: agent) else { return nil }
+            guard textNeeds || Self.commandNeedsPresence(command, agent: agent) else { return nil }
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }
@@ -183,7 +188,9 @@ extension HostEngine {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
         }
         if case .giveGrant = message { return .error(SupervisorService.grantPresence) }
-        if case .startPrompt = statement { return .error(Self.textPresenceReason + " " + refusal.message) }
+        // Text that needs a proof: without one, `presenceRequired`, so the client signs and sends again.
+        if case .startPrompt = statement { return Self.textRefusal(refusal) }
+        if case .runCommand(_, let command, _, _) = message, TextPresence.text(of: command) != nil { return Self.textRefusal(refusal) }
         return .error(refusal.message)
     }
 

@@ -85,14 +85,34 @@ public enum TextPresence {
         return found
     }
 
-    /// True when `mention` resolves, without following links, inside one of `roots` and names
-    /// no secret. `~` (the Studio's home, which the laptop cannot place) is never free.
+    /// True when `mention` resolves, without following links, inside one of `roots` and the
+    /// part below that root names no secret. Only that part is checked: a project kept in a
+    /// folder named like a secret (`secrets-manager`, `~/.config/app`) leaves its own files
+    /// free. `~` (the Studio's home, which the laptop cannot place) is never free.
     public static func isFree(_ mention: String, base: String, roots: [String]) -> Bool {
-        guard !mention.hasPrefix("~"), !SensitiveNames.isSensitive(path: mention) else { return false }
+        guard !mention.hasPrefix("~") else { return false }
         let absolute = mention.hasPrefix("/") ? mention : base + "/" + mention
-        guard let path = lexical(absolute) else { return false }
-        return roots.compactMap(lexical).contains { path.starts(with: $0) }
+        guard let path = lexical(absolute),
+              let root = roots.compactMap(lexical).filter({ path.starts(with: $0) }).max(by: { $0.count < $1.count })
+        else { return false }
+        return !SensitiveNames.isSensitive(path: path.dropFirst(root.count).joined(separator: "/"))
     }
+
+    /// The free text a session command carries to the agent: a compact's instructions, a goal,
+    /// a custom review's request. Nil for a command that carries none.
+    public static func text(of command: SessionCommand) -> String? {
+        switch command {
+        case .compact(let instructions): instructions
+        case .goal(let goal): goal
+        case .review(.custom(let request)): request
+        default: nil
+        }
+    }
+
+    /// Opens the host's refusal of text that needs a proof; the client knows the refusal by it
+    /// and asks for Touch ID, then sends again.
+    public static let refusalReason =
+        "This text names a file outside the project or one that holds secrets, or runs a command that changes the agent's settings."
 
     /// The components of absolute `path` with `.` and `..` applied; nil when `..` climbs above `/`.
     public static func lexical(_ path: String) -> [String]? {

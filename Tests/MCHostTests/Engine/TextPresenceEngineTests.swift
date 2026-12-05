@@ -22,8 +22,12 @@ import Testing
     }
 
     private func refused(_ id: String, _ clientId: UUID, _ refusal: PresenceGate.Refusal) -> [ServerMessage] {
-        [.inputState(sessionId: id, clientId: clientId, state: .dropped), .error(HostEngine.textPresenceReason + " " + refusal.message)]
+        [.inputState(sessionId: id, clientId: clientId, state: .dropped), HostEngine.textRefusal(refusal)]
     }
+
+    /// Without a proof: `presenceRequired`, so the client asks for Touch ID and sends again.
+    private static let required = ServerMessage.failure(
+        HostError(.presenceRequired, message: HostEngine.textPresenceReason + " " + PresenceGate.Refusal.missing.message))
 
     @Test func aMentionOutsideTheProjectNeedsAProofForTheExactText() async throws {
         let (h, drivers) = try await composeHarness()
@@ -85,8 +89,61 @@ import Testing
         let link = URL(fileURLWithPath: h.projectPath).appendingPathComponent("away")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         let id = try await h.start(prompt: "fix the bug")
-        let (clientId, reply) = await send(h, id, "read @away/notes.txt", client: remote(LaptopKey()))
-        #expect(reply == refused(id, clientId, .missing))
+        let laptop = LaptopKey()
+        let (clientId, reply) = await send(h, id, "read @away/notes.txt", client: remote(laptop))
+        #expect(reply == [.inputState(sessionId: id, clientId: clientId, state: .dropped), Self.required])
+        // The client signs the same text and sends it again: it goes.
+        let proof = try laptop.proof(.message(sessionId: id, text: "read @away/notes.txt"), at: h.clock.now)
+        let (again, sent) = await send(h, id, "read @away/notes.txt", proof: proof, client: remote(laptop))
+        #expect(sent == [.inputState(sessionId: id, clientId: again, state: .delivered)])
+        // A start prompt through the same link: asked for, then started once signed.
+        let prompt = "summarise @away/notes.txt please"
+        let start = { (proof: PresenceProof?) in
+            ClientMessage.startSession(projectPath: h.projectPath, prompt: prompt, permissionMode: .rules, agent: .claude, proof: proof)
+        }
+        #expect(await h.engine.handle(start(nil), client: remote(laptop)) == [Self.required])
+        let signed = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, prompt: prompt), at: h.clock.now)
+        let started = await h.engine.handle(start(signed), client: remote(laptop))
+        #expect(started.count == 1 && started.allSatisfy { if case .sessionStarted = $0 { true } else { false } }, "\(started)")
+    }
+
+    @Test func aProjectInAFolderNamedLikeASecretKeepsItsOwnMentionsFree() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = parent.appendingPathComponent("secrets-manager", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let base = root.path
+        let free = ["@MainActor final class", "mail me@example.com", "@README.md", "@\(base)/Sources/a.swift"]
+        for text in free { #expect(!HostEngine.textNeedsPresence(text, agent: .claude, base: base, roots: [base]), "\(text)") }
+        #expect(HostEngine.textNeedsPresence("@.env", agent: .claude, base: base, roots: [base]))
+        #expect(HostEngine.textNeedsPresence("@\(parent.path)/other", agent: .claude, base: base, roots: [base]))
+    }
+
+    @Test func aCommandsTextNeedsAProofAsAMessageWould() async throws {
+        let (h, _) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start(prompt: "fix the bug")
+        let laptop = LaptopKey()
+        for command in [SessionCommand.compact(instructions: "keep @/etc/hosts"), .goal("read @~/.aws/credentials"),
+                        .review(.custom("check @../other"))] {
+            let reply = await h.engine.handle(.runCommand(sessionId: id, command: command), client: remote(laptop))
+            #expect(reply == [Self.required], "\(command)")
+            let wrong = try laptop.proof(.command(sessionId: id, command: .compact(instructions: "other")), at: h.clock.now)
+            let refused = await h.engine.handle(.runCommand(sessionId: id, command: command, proof: wrong), client: remote(laptop))
+            #expect(refused == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
+        }
+        // Signed for the whole command: no presence refusal.
+        let command = SessionCommand.compact(instructions: "keep @/etc/hosts")
+        let proof = try laptop.proof(.command(sessionId: id, command: command), at: h.clock.now)
+        let reply = await h.engine.handle(.runCommand(sessionId: id, command: command, proof: proof), client: remote(laptop))
+        #expect(!reply.contains(Self.required) && !reply.contains { "\($0)".contains(HostEngine.textPresenceReason) }, "\(reply)")
+        // Text inside the project, no text at all, and the Studio's own window: nothing asked.
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: .compact(instructions: "keep @README.md")), client: remote(laptop))
+            .allSatisfy { !"\($0)".contains(HostEngine.textPresenceReason) })
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: .compact(instructions: nil)), client: remote(laptop))
+            .allSatisfy { !"\($0)".contains(HostEngine.textPresenceReason) })
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: command), client: nil)
+            .allSatisfy { !"\($0)".contains(HostEngine.textPresenceReason) })
     }
 
     @Test func linksAreFollowedForAbsoluteAndRelativeMentionsAlike() throws {
@@ -112,7 +169,7 @@ import Testing
                 .startSession(projectPath: h.projectPath, prompt: prompt, permissionMode: .rules, agent: .claude, proof: proof),
                 client: client)
         }
-        #expect(await start(prompt, nil) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.missing.message)])
+        #expect(await start(prompt, nil) == [Self.required])
         let otherPrompt = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, prompt: "other words"), at: h.clock.now)
         #expect(await start(prompt, otherPrompt) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
         let otherMode = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .plan, prompt: prompt), at: h.clock.now)

@@ -45,7 +45,7 @@ extension ClientMessage {
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
              .addSupervisorNote(let path, _, _), .deleteSupervisorNote(let path, _, _), .recordProposalControl(_, let path, _, _),
-             .sendProposedReply(_, let path, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _),
+             .sendProposedReply(_, let path, _, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _),
              .readFolderTrust(_, let path), .trustFolder(_, let path, _):
             path
         case .saveGoal(let goal):
@@ -64,7 +64,7 @@ extension ClientMessage {
              .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id, _), .runHookTest(let id, _),
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
              .dismissProposalRecord(let id), .editNote(let id, _, _), .confirmNote(let id, _), .recordProposalControl(let id, _, _, _),
-             .sendProposedReply(let id, _, _),
+             .sendProposedReply(let id, _, _, _),
              .reviseBrief(let id, _, _), .confirmMcpChange(let id, _), .discardMcpChange(let id):
             id.uuidString
         case .orderGoals(let ids):

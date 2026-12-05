@@ -137,6 +137,10 @@ extension AppModel {
             let statement = PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt)
             return sendProven(statement, reason: Self.textReason(prompt), declined: declined, make)
         }
+        // The host may still want a proof (a link in the folder that leads out): kept to sign then.
+        textStartResend = prompt.map {
+            (projectPath, $0, PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: $0), make)
+        }
         guard mode.runNeedsPresence else {
             onSend(make(nil))
             return
@@ -153,11 +157,14 @@ extension AppModel {
         if let requestId {
             rememberForWake(.runCommand(sessionId: sessionId, command: command, requestId: requestId), sessionId: sessionId, id: requestId)
         }
-        guard command.needsPresence else {
+        // A compact's instructions, a goal or a custom review's request: text, proven as a message.
+        let text = TextPresence.text(of: command).flatMap { textNeedsPresence($0, sessionId: sessionId) ? $0 : nil }
+        guard command.needsPresence || text != nil else {
             onSend(.runCommand(sessionId: sessionId, command: command, requestId: requestId))
             return
         }
-        sendProven(.command(sessionId: sessionId, command: command), reason: Self.commandReason) { proof in
+        let reason = text.map(Self.textReason) ?? Self.commandReason
+        sendProven(.command(sessionId: sessionId, command: command), reason: reason) { proof in
             .runCommand(sessionId: sessionId, command: command, proof: proof, requestId: requestId)
         }
     }

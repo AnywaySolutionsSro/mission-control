@@ -410,8 +410,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// thread: the host claims the message once, across clients and against a standing grant,
     /// and sends its stored text only when it is exactly `text`, the text the card showed. A
     /// second send is refused ("that message was already sent"). Needs `HostFeature.grants`; to
-    /// an older host the client sends `sendText` as before.
-    case sendProposedReply(messageId: UUID, projectPath: String, text: String)
+    /// an older host the client sends `sendText` as before. `proof`: from a laptop, text that
+    /// needs one (`TextPresence`) carries a proof of `PresenceStatement.message(sessionId:text:)`
+    /// for the session the card names, as a typed message would.
+    case sendProposedReply(messageId: UUID, projectPath: String, text: String, proof: PresenceProof? = nil)
 
     // MCP servers (`HostFeature.mcpServers`). A client sends none of them to a host without it.
     /// The servers `agent` has for project `projectPath` (all its scopes merged), or the
