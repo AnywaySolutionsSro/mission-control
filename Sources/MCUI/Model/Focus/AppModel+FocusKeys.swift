@@ -204,7 +204,7 @@ extension AppModel {
     public var activeShortcuts: [Shortcut] {
         ShortcutCatalog.active(
             for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil,
-            grants: grantsAvailable)
+            grants: grantsAvailable, appLock: canLockApp)
             + ShortcutCatalog.assistant(
                 thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
                 board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals && isGoalsColumnShown)),

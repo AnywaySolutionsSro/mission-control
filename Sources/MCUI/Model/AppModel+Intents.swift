@@ -380,6 +380,8 @@ extension AppModel {
     public func handle(_ input: KeyInput) -> Bool {
         // One chord ends every standing grant, whatever has the keyboard (assistant spec §8.4).
         if ShortcutCatalog.grants.contains(where: { $0.keys == input.canonical }), revokeAllGrants() { return true }
+        // Locking the app by hand works whatever has the keyboard, too.
+        if ShortcutCatalog.appLock.contains(where: { $0.keys == input.canonical }), lockApp() { return true }
         // The Review pane handles its own keys; none may reach the decisions under it.
         guard review == nil else { return false }
         if isComposingSession {
@@ -439,6 +441,9 @@ extension AppModel {
         // From anywhere, whatever has the keyboard: one chord ends every grant.
         if intent == .revokeAllGrants {
             return revokeAllGrants()
+        }
+        if intent == .lockApp {
+            return lockApp()
         }
         guard !isComposingSession else { return false }
         if intent == .toggleSupervisor {

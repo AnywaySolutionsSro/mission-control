@@ -20,7 +20,7 @@ Claude and Codex on the Studio: sign-in, updates, and defaults for new sessions.
 
 ## Security
 
-- On the laptop: **App lock** (**Lock with Touch ID**, **Lock when idle for** 1, 5, 15, 30 or 60 minutes, **Ask again before approving**) and **This app’s own SSH key** (the four set-up steps). Changing the app lock asks for Touch ID while the lock is on.
+- On the laptop: **App lock** (**Lock with Touch ID**, **Lock when idle for** 1, 5, 15, 30 or 60 minutes, **Ask again before approving**) and **This app’s own SSH key** (the four set-up steps). Changing the app lock asks for Touch ID while the lock is on. With **Lock with Touch ID** off, the sidebar's **Lock Octopod** button and ⌃⌘L are not offered (see [The app lock](first-run-and-roles.md#the-app-lock-laptop)).
 - On the Studio: **Authorize a laptop** and **Connected devices**.
 
 See [Connecting the laptop](connecting-the-laptop.md) and [Touch ID before approving](approvals.md#touch-id-before-approving).
