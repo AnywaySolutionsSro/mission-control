@@ -13,6 +13,8 @@ public enum PendingPhase: Equatable, Sendable {
     /// The host could not say whether it reached the agent (`HostErrorCode.outcomeUnknown`):
     /// "May not have been sent". "Send again" sends it under a new id.
     case uncertain
+    /// The host wanted Touch ID for its text and none was given: "Not sent". "Send again" asks.
+    case unproven
     case queued, delivered, dropped
     /// "Take back" was asked; waiting for the host.
     case takingBack
@@ -92,7 +94,7 @@ extension AppModel {
     func canSendAgain(_ phase: PendingPhase) -> Bool {
         guard canWriteToSession else { return false }
         let confirms = hostConfirmsInputs || hostFeatures.contains(.confirmsInput)
-        return phase == .dropped || phase == .uncertain || (phase == .unconfirmed && confirms)
+        return phase == .dropped || phase == .uncertain || phase == .unproven || (phase == .unconfirmed && confirms)
     }
 
     static func phase(of input: SentInput, now: Date) -> PendingPhase {
@@ -101,6 +103,9 @@ extension AppModel {
         }
         if input.isUncertain, input.state == nil {
             return .uncertain
+        }
+        if input.isUnproven, input.state == nil {
+            return .unproven
         }
         switch input.state {
         case .queued: return .queued

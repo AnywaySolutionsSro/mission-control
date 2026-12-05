@@ -37,6 +37,26 @@ struct TextPresenceTests {
         #expect(needs("\u{FF20}\u{FF0F}etc\u{FF0F}hosts"))
     }
 
+    @Test func onlyThePartBelowTheRootIsCheckedForSecrets() {
+        let root = "/Users/me/.config/secrets-manager"
+        let free = ["@MainActor", "me@example.com", "@README.md", "@\(root)/Sources/a.swift", "@.ssh/../README.md"]
+        for text in free { #expect(!TextPresence.needsPresence(text, agent: .claude, base: root, roots: [root]), "\(text)") }
+        #expect(TextPresence.needsPresence("@.env", agent: .claude, base: root, roots: [root]))
+        #expect(TextPresence.needsPresence("@\(root)/.git/config", agent: .claude, base: root, roots: [root]))
+        // The deepest root a path is under is the one measured from.
+        #expect(!TextPresence.isFree("/p/w/.git/x", base: "/p", roots: ["/p", "/p/w"]))
+        #expect(TextPresence.isFree("/p/.claude/w/x", base: "/p", roots: ["/p", "/p/.claude/w"]))
+    }
+
+    @Test func aCommandsTextIsWhatItCarriesToTheAgent() {
+        #expect(TextPresence.text(of: .compact(instructions: "keep it")) == "keep it")
+        #expect(TextPresence.text(of: .compact(instructions: nil)) == nil)
+        #expect(TextPresence.text(of: .goal("ship")) == "ship")
+        #expect(TextPresence.text(of: .review(.custom("look"))) == "look")
+        #expect(TextPresence.text(of: .review(.uncommitted)) == nil)
+        #expect(TextPresence.text(of: .context) == nil)
+    }
+
     @Test func quotedMentionsRunToTheirClosingQuote() {
         #expect(TextPresence.mentions(in: "a @\"x y\" b @z @'q") == ["x y", "z", "q"])
         #expect(TextPresence.riskyMentions("@/a @/a @b", base: base, roots: [base]) == ["/a"])

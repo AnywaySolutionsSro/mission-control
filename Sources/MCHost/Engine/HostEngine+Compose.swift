@@ -78,7 +78,7 @@ extension HostEngine {
         // A mention outside the checkout or of a secret, or a command that writes the agent's
         // configuration: from a laptop, only with a proof for this exact text (SEC2).
         if let refusal = textPresenceRefusal(message.text, proof: message.proof, session: session, client: client) {
-            return refusing(message, refusal)
+            return refusing(message, [refusal])
         }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)

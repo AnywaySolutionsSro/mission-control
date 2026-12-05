@@ -61,7 +61,9 @@ extension SessionExport {
               let (output, placed) = newFile(for: name, in: target)
         else { return false }
         defer { close(output) }
-        guard bytes(output, data) else {
+        // The copy and its name are on disk before the original goes: a power cut between the
+        // two leaves the copy, never neither.
+        guard bytes(output, data), fsync(output) == 0, fsync(target) == 0 else {
             unlinkat(target, placed, 0)
             return false
         }

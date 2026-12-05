@@ -15,10 +15,13 @@ public struct SentInput: Equatable, Identifiable, Sendable {
     public let mentions: [Mention]
     /// The host could not say whether it reached the agent: "May not have been sent".
     public let isUncertain: Bool
+    /// The host wants Touch ID for its text, and it was not given (declined, or no key on this
+    /// Mac): "Not sent: it needs Touch ID".
+    public let isUnproven: Bool
 
     public init(
         id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false, mentions: [Mention] = [],
-        isUncertain: Bool = false
+        isUncertain: Bool = false, isUnproven: Bool = false
     ) {
         self.id = id
         self.text = text
@@ -27,6 +30,7 @@ public struct SentInput: Equatable, Identifiable, Sendable {
         self.isTakingBack = isTakingBack
         self.mentions = mentions
         self.isUncertain = isUncertain
+        self.isUnproven = isUnproven
     }
 
     /// The id the drivers give the user's item for this message (`clientId`, lowercased).
@@ -40,6 +44,11 @@ public struct SentInput: Equatable, Identifiable, Sendable {
 
     public func takingBack() -> SentInput {
         SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true, mentions: mentions, isUncertain: isUncertain)
+    }
+
+    /// The host wanted Touch ID for its text, and none was given.
+    public func unproven() -> SentInput {
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: isTakingBack, mentions: mentions, isUnproven: true)
     }
 
     /// The host could not say whether it reached the agent.
@@ -83,7 +92,7 @@ public struct SentInputs: Equatable, Sendable {
     public func adding(_ input: SentInput, to sessionId: String) -> SentInputs {
         var inputs = pending(for: sessionId)
         while inputs.count >= Self.perSession {
-            inputs.remove(at: inputs.firstIndex { $0.state != .dropped && !$0.isTakingBack && !$0.isUncertain } ?? 0)
+            inputs.remove(at: inputs.firstIndex { $0.state != .dropped && !$0.isTakingBack && !$0.isUncertain && !$0.isUnproven } ?? 0)
         }
         return replacing(sessionId, with: inputs + [input])
     }
@@ -111,6 +120,11 @@ public struct SentInputs: Equatable, Sendable {
     /// With one message marked as not known to have reached the agent.
     public func markingUncertain(_ id: UUID, in sessionId: String) -> SentInputs {
         updating(id, in: sessionId) { $0.uncertain() }
+    }
+
+    /// With one message marked as needing Touch ID that was not given.
+    public func markingUnproven(_ id: UUID, in sessionId: String) -> SentInputs {
+        updating(id, in: sessionId) { $0.unproven() }
     }
 
     /// With one message marked as being taken back.
