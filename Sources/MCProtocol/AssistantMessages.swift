@@ -25,6 +25,8 @@ extension ClientMessage {
             .supervisorHelping
         case .listMcpServers, .previewMcpChange, .confirmMcpChange, .discardMcpChange:
             .mcpServers
+        case .setMcpServersOff:
+            .mcpUseInOctopod
         case .readFolderTrust, .trustFolder:
             .folderTrust
         default:

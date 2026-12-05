@@ -17,12 +17,17 @@ struct McpPanel: View {
     var onManage: (() -> Void)?
     /// Opens the page again.
     var onOpen: (() -> Void)?
+    /// The servers turned off in Octopod: dimmed, "Off in Octopod", and never offered a sign-in.
+    var offInOctopod: Set<String> = []
 
     static let empty = "This session has no MCP servers."
     static let waiting = "Waiting for the sign-in page…"
     static let unreadable = "The agent sent a sign-in page Octopod can't show."
     static let manageTitle = "Manage servers…"
     static let restartNote = "Added or changed servers reach this session when it restarts."
+    static let offInOctopod = "Off in Octopod"
+    /// How much a server turned off in Octopod is dimmed.
+    static let offOpacity = 0.5
 
     static func pageNote(server: String) -> String {
         "The sign-in page for " + server + ":"
@@ -71,7 +76,8 @@ struct McpPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Metrics.sm) {
                     ForEach(servers) { server in
-                        McpServerRow(server: server, signInTitle: signInTitle, onSignIn: onSignIn)
+                        McpServerRow(
+                            server: server, signInTitle: signInTitle, onSignIn: onSignIn, isOffInOctopod: offInOctopod.contains(server.name))
                     }
                 }
             }
@@ -143,11 +149,13 @@ struct McpSignInView: View {
     }
 }
 
-/// One server: its name, tools and state, and Sign in when it needs one.
+/// One server: its name, tools and state, and Sign in when it needs one. A server turned off
+/// in Octopod is dimmed and says so instead of its state.
 struct McpServerRow: View {
     let server: PanelServer
     var signInTitle = "Sign in"
     let onSignIn: (String) -> Void
+    var isOffInOctopod = false
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
@@ -162,19 +170,21 @@ struct McpServerRow: View {
                     .foregroundStyle(Palette.textTertiary)
             }
             Spacer(minLength: Metrics.sm)
-            Text(verbatim: McpPanel.stateText(server.state))
+            let tone = isOffInOctopod ? ChipTone.neutral : McpPanel.tone(server.state)
+            Text(verbatim: isOffInOctopod ? McpPanel.offInOctopod : McpPanel.stateText(server.state))
                 .font(Typography.small.weight(.semibold))
-                .foregroundStyle(McpPanel.tone(server.state).foreground)
+                .foregroundStyle(tone.foreground)
                 .padding(.horizontal, Metrics.sm)
                 .padding(.vertical, 2)
-                .background(McpPanel.tone(server.state).background, in: Capsule())
-            if server.state == .needsAuth {
+                .background(tone.background, in: Capsule())
+            if server.state == .needsAuth, !isOffInOctopod {
                 Button(signInTitle, action: signIn)
                     .buttonStyle(PillStyle(kind: .outline))
                     .fixedSize()
             }
         }
         .padding(.vertical, Metrics.xxs)
+        .opacity(isOffInOctopod ? McpPanel.offOpacity : 1)
     }
 
     /// Sends back the name exactly as the agent reported it.

@@ -14,6 +14,10 @@ clicked Run on the exact commands:
 
 It never writes `~/.claude.json`, `.mcp.json` or `~/.codex/config.toml` itself.
 
+Turning a server off in Octopod ([Use in Octopod](#use-in-octopod)) writes no agent file
+either: the set is Octopod's own setting, and each Claude session turns the servers off with
+its own `mcp_toggle` control request.
+
 ## Protocol
 
 `Sources/MCProtocol/McpConfig.swift`, `Sources/MCProtocol/McpValidation.swift`.
@@ -237,6 +241,92 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
   form's and the confirmation's buttons take ⌘↩ and Escape from the same rows.
 - A host error answering one of the three requests is shown in the sheet, not as a toast.
 
+## Use in Octopod
+
+`HostFeature.mcpUseInOctopod`. The owner turns any Claude server off for Octopod's sessions,
+including ones Octopod cannot remove (claude.ai connectors, plug-ins, managed servers), so they
+stop asking for a sign-in.
+
+### Protocol
+
+`Sources/MCProtocol/McpServersOff.swift`.
+
+| Message | Answer | Notes |
+|---|---|---|
+| `ClientMessage.setMcpServersOff(agent:names:off:proof:)` | `ServerMessage.mcpServersOff(McpServersOff)`, also to every client | `off` false turns the names back on |
+
+- `McpServersOff` is one agent's set: `names` sorted, each once.
+- `McpServersOff.supports(_:)` is true for Claude only. Codex's app-server has no per-thread
+  switch: it turns a server off only by writing its configuration, which Octopod does not do
+  (see [codex-app-server.md](codex-app-server.md)). The host refuses Codex ("Only Claude's
+  servers can be turned off in Octopod. Turn a Codex server off in Codex.").
+- `McpServersOff.isName(_:)`: 1–128 characters, no control, format or separator character,
+  so a name goes back to the agent exactly as a session listed it. At most `maxNames` (128)
+  per agent.
+- `McpServersOff.isConnector(_:)`: a name starting with `claude.ai ` is a claude.ai connector.
+  `connectorSettings` is `https://claude.ai/settings/connectors`.
+- From a laptop `setMcpServersOff` needs a proof of `PresenceStatement.mcpUse(agent:names:off:)`:
+  `mcp-use|<agent>|off|on|<sha256 of the names, sorted and each once, after a NUL each>`
+  (`HostEngine+Presence`). A proof for one set, agent or direction fits no other.
+
+### Host
+
+`Sources/MCHost/Engine/HostEngine+McpOff.swift`.
+
+- The set lives in `HostConfig.mcpOff` (`[agent: [names]]`, nil when empty) in Octopod's own
+  config file. `setMcpServersOff` checks the agent and the names, loads the file fresh, sets
+  the agent's list (`HostConfig.settingMcpOff`), validates and saves it, then applies it
+  (`HostEngine.useMcpOff`). A file that cannot be written leaves the set as it was ("The
+  Studio couldn’t save its settings."). `HostConfig.validate` refuses a list for an agent
+  without the switch, a duplicate, a bad name, or more than 128.
+- Every client gets the set after its snapshot (`mcpOffGreeting`, in `lifecycleGreeting`)
+  and on every change.
+- **New sessions.** `handle` (`HostEngine+DriveEvents`) calls `askForMcpOff` after each
+  `.catalog` event and `turnOffListed` after each `.mcp` event:
+  - `askForMcpOff`: when any server of the agent is off, a launch that was not asked yet is
+    asked for its servers once (`SessionCommand.mcpList`, Claude's `mcp_status`), right after
+    its first catalog, so the toggles can go before the first turn.
+  - `turnOffListed`: each listed server that is in the set, not `disabled`, and not sent in
+    this launch, gets `SessionCommand.mcpToggle(server:enabled: false)` (Claude's
+    `mcp_toggle {serverName, enabled: false}`, `ClaudeOutbound.mcpToggle`), one after the
+    other, then `mcpList` again so the catalog shows them off. The `system/init` list comes
+    in the same way.
+  - `ComposeState.mcpOff` keeps, per session, the launch (`SessionRegistry` generation) and
+    what was asked (`McpOffAsked`). A new launch starts afresh; a toggle the agent refuses is
+    logged by count and not tried again in that launch. It is forgotten with the session.
+- **Running sessions.** A change toggles the named servers (off, or `enabled: true` when back
+  on) in every running Claude session whose last list names them (`toggleRunning`).
+- Nothing is sent to a Codex session, a session in a terminal, or while a session's events
+  are a replay (`mcpOffDriver`).
+- The log names counts and the agent, never a server name.
+
+### Client
+
+`Sources/MCUI/Model/Mcp/McpOffModel.swift`, `Sources/MCUI/Model/AppModel+McpOff.swift`,
+`Sources/MCUI/Views/Mcp/McpUseViews.swift`.
+
+- `McpOffModel` holds the host's sets (`host`), the sheet's switches sent and not answered
+  (`asked`), and what the banner's **Don't ask for these** holds behind its Undo toast
+  (`held`). `offNames(_:)` is what counts as off here. The host's next set clears `asked`; a
+  refusal or a failed send does too (`AppModel+HostErrors`, `AppModel.sendFailed`).
+- `AppModel.canTurnOffMcp(_:)`: connected, `HostFeature.mcpUseInOctopod`, and Claude.
+  `mcpOffNames(_:)` is empty with a Studio without the feature.
+- The sheet: each Claude row has `McpUseSwitch` (**Use in Octopod**); `u` is
+  `KeyIntent.toggleMcpUse` (`ShortcutCatalog` row `mcp-use`). `AppModel.setMcpServer` signs
+  `mcpUse` from a laptop, then marks the switch and sends. A server off in Octopod is dimmed
+  (`McpPanel.offOpacity`), its state reads **Off in Octopod** and it has no **Sign in**. A
+  claude.ai connector shows `McpConnectorHint`; **Open claude.ai** calls
+  `AppModel.openConnectorSettings`, which opens the page through the ports' `URLOpening`
+  on click only.
+- The banner: `SessionBanner.banners(..., mcpOff:)` leaves servers off in Octopod out of
+  `mcpNeedsAuth`. `SessionBannerActions.dontAskMcp` (set only where `canTurnOffMcp`) adds
+  **Don't ask for these** (`secondary(for:)`). `AppModel.dontAskForMcp(sessionId:)` takes the
+  session's servers that need a sign-in, signs `mcpUse` for them, holds them
+  (`showUndoToast`) and sends one `setMcpServersOff` when the toast goes; Undo releases them
+  and sends nothing; a Studio out of reach by then gets a toast and nothing is sent.
+- The session's MCP panel gets the set (`SessionPanelSheet.mcpOff`, `McpPanel.offInOctopod`)
+  and shows those rows dimmed as **Off in Octopod**, without **Sign in**.
+
 ## Tests
 
 `McpConfigProtocolTests`, `McpValidationTests`, `McpCommandBuilderTests`,
@@ -244,12 +334,18 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
 `HostEngineMcpTests` (a fake CLI, `FakeMcpCli`), `HostEngineMcpEdgeTests`, `McpReviewFixTests`,
 `ClaudeMcpSignInTests`, `McpServersModelTests`, `McpServerDraftTests`, `AppModelMcpTests`,
 `McpEntryPointTests`, `McpViewActionTests`, `McpPageOpeningTests`, `McpClientFixTests`,
-`McpSheetSnapshotTests`. `LiveDefaultsTests` makes every test that builds a `PortsModel` or
+`McpSheetSnapshotTests`. Use in Octopod: `McpServersOffProtocolTests`, `HostConfigMcpOffTests`,
+`McpOffEngineTests` (compose agents record each `mcpToggle`), `ClaudeMcpOffStreamTests` (an
+engine driving a real `ClaudeSession` over a hand-driven stream: the toggle after `system/init`,
+and the catalog showing the server `disabled`), `McpOffClientTests`, `McpOffViewActionTests`,
+`McpOffSnapshotTests`. `LiveDefaultsTests` makes every test that builds a `PortsModel` or
 `SignInModel` name its opener. No test runs a real `claude` or `codex`; the client's opener
 records instead of opening a browser.
 
 ## Not confirmed live
 
 The output formats were read from the installed CLIs in an empty sandbox home, and the
-`mcp_authenticate` answer from the CLI's own handler. See
+`mcp_authenticate` answer from the CLI's own handler. That `mcp_toggle {enabled: false}` stops
+a claude.ai connector asking for a sign-in, and that `mcp_status` is answered before the first
+turn, are live checks 5.14 and 5.15. See
 [live-checks.md](../notes/live-checks.md#5-mcp-servers-mcp1).

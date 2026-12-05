@@ -79,7 +79,8 @@ extension ClientMessage {
             clientId.uuidString
         case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _, _),
              .openSignInTerminal(let agent, _),
-             .resumeConversation(_, let agent, _, _, _, _, _), .readFolderTrust(let agent, _), .trustFolder(let agent, _, _):
+             .resumeConversation(_, let agent, _, _, _, _, _), .readFolderTrust(let agent, _), .trustFolder(let agent, _, _),
+             .setMcpServersOff(let agent, _, _, _):
             agent.rawValue
         default:
             nil
@@ -122,6 +123,7 @@ public enum RequestName {
     public static let listMcpServers = "listMcpServers"
     public static let previewMcpChange = "previewMcpChange"
     public static let confirmMcpChange = "confirmMcpChange"
+    public static let setMcpServersOff = "setMcpServersOff"
     public static let readFolderTrust = "readFolderTrust"
     public static let trustFolder = "trustFolder"
     public static let startSession = "startSession"

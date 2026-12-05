@@ -64,6 +64,11 @@ extension AppModel {
         // A start or a trust check New session waits for: the panel says it; no toast as well.
         if subject.answers(RequestName.startSession, RequestName.resumeConversation), startFailed(error) { return }
         if folderTrustFailed(subject, error.message) { return }
+        if subject.answers(RequestName.setMcpServersOff) {
+            // The switches show the host's set again; an open sheet says why, else a toast.
+            mcpOff.refused()
+            if mcp.sheet != nil { return mcp.failed(RequestName.setMcpServersOff, CardText.plain(error.message, maxLength: Limits.toast)) }
+        }
         if let request = subject.request, Self.mcpRequests.contains(request) {
             // The sheet says it; no toast as well.
             return mcp.failed(request, CardText.plain(error.message, maxLength: Limits.toast))

@@ -150,7 +150,7 @@ extension AppModel {
         guard let session = liveSession(sessionId) else { return [] }
         return SessionBanner.banners(
             for: session, lifecycle: agents.lifecycles[sessionId], catalog: catalog(for: sessionId), usage: usage,
-            agent: agents.inventory.first { $0.agent == session.agent }, now: clock())
+            agent: agents.inventory.first { $0.agent == session.agent }, now: clock(), mcpOff: mcpOffNames(session.agent))
     }
 
     // MARK: Host events

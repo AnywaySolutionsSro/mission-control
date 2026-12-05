@@ -219,6 +219,12 @@ public actor HostEngine {
         config.explicitProjects = true
     }
 
+    /// Applies the MCP servers turned off in Octopod, already written to the config file
+    /// (`HostEngine+McpOff`).
+    func useMcpOff(_ names: Set<String>, for agent: AgentKind) {
+        config = config.settingMcpOff(names, for: agent)
+    }
+
     /// The projects under the configured roots (`nil` when they cannot be scanned): the
     /// only ones a session can start in or the supervisor can open.
     public func knownProjects() -> [ProjectInfo]? {

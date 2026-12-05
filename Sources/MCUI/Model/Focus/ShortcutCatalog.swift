@@ -71,6 +71,7 @@ public enum ShortcutCatalog {
         Shortcut("mcp-sign-in", plain("s"), "Sign the server in", .signInMcpServer, .mcpServers),
         Shortcut("mcp-refresh", plain("r"), "Read the list again", .refreshMcpServers, .mcpServers),
         Shortcut("mcp-agent", plain("a"), "The other agent's servers", .switchMcpAgent, .mcpServers),
+        Shortcut("mcp-use", plain("u"), "Use the server in Octopod, or turn it off there", .toggleMcpUse, .mcpServers),
         Shortcut("mcp-save", KeyInput(key: returnKey, modifiers: .command), "Show the command, then run it", .confirm, .mcpServers),
         Shortcut("mcp-close", .escape, "Back, or close", .cancel, .mcpServers),
     ]

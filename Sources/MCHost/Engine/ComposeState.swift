@@ -32,6 +32,9 @@ struct ComposeState {
     var modeSwitches: Set<String> = []
     /// Sessions made by a fork, with the session they were forked from.
     var forkedFrom: [String: String] = [:]
+    /// What each session's live agent was asked about the servers turned off in Octopod
+    /// (`HostEngine+McpOff`).
+    var mcpOff: [String: McpOffAsked] = [:]
 
     /// A removed session's state. Its tracked messages age out with the others.
     mutating func forget(sessionId: String) {
@@ -39,5 +42,6 @@ struct ComposeState {
         mcp[sessionId] = nil
         extraDirectories[sessionId] = nil
         forkedFrom[sessionId] = nil
+        mcpOff[sessionId] = nil
     }
 }
