@@ -131,10 +131,13 @@ extension AppModel {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sent = text.isEmpty ? nil : text
         awaitingStart = (path, clock())
-        sendStart(projectPath: path, mode: permissionMode, declined: startDeclined) { proof in
+        sendStart(
+            projectPath: path, mode: permissionMode, agent: agent, prompt: sent, conversationId: nil, declined: startDeclined
+        ) { proof in
             .startSession(
-                projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
+                projectPath: path, prompt: sent, permissionMode: permissionMode,
                 // Claude and the same checkout are what a host that knows neither field does.
                 agent: agent == .claude ? nil : agent, model: model, effort: effort,
                 isolation: isolation == .worktree ? .worktree : nil, proof: proof, origin: origin, title: title)

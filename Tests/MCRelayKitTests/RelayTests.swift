@@ -157,6 +157,13 @@ struct RelayConfigTests {
     }
 }
 
+/// A proof as a laptop sends it: its time and DER signature travel in the attach command.
+let attachProof = PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data((0..<71).map { UInt8($0) }))
+
+func reply(_ message: ServerMessage) throws -> String {
+    String(decoding: try LineCodec.encode(message), as: UTF8.self)
+}
+
 struct RelayRequestTests {
     @Test func noCommandOrTheAppsNetcatIsTheControlChannel() {
         #expect(RelayRequest.classify(originalCommand: nil) == .control)
@@ -165,12 +172,32 @@ struct RelayRequestTests {
         #expect(RelayRequest.classify(originalCommand: "nc -U /tmp/control.sock") == .control)
     }
 
-    @Test func theAppsAttachCommandIsTheTerminal() {
-        let app = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L mission-control attach -t '=demo-a1b2c3'"
-        #expect(RelayRequest.classify(originalCommand: app) == .attach(session: "demo-a1b2c3"))
-        #expect(RelayRequest.classify(originalCommand: "tmux -L mission-control attach -t '=x'") == .attach(session: "x"))
+    /// SEC1 I1: only the proven attach command reaches a terminal; the plain tmux one, which
+    /// the key alone could send, is refused.
+    @Test func theAppsProvenAttachCommandIsTheTerminal() {
+        let proof = attachProof
+        let command = proof.relayAttachCommand(window: "demo-a1b2c3")
+        #expect(command.hasPrefix("attach demo-a1b2c3 1800000000 "))
+        #expect(RelayRequest.classify(originalCommand: command) == .attach(session: "demo-a1b2c3", proof: proof))
         let longest = String(repeating: "a", count: 64)
-        #expect(RelayRequest.classify(originalCommand: "tmux -L mission-control attach -t '=\(longest)'") == .attach(session: longest))
+        #expect(RelayRequest.classify(originalCommand: proof.relayAttachCommand(window: longest)) == .attach(session: longest, proof: proof))
+        // A signature whose base64 needs one or two pad characters still reads back.
+        for size in [70, 71, 72] {
+            let other = PresenceProof(signedAt: proof.signedAt, signature: Data(repeating: 7, count: size))
+            #expect(RelayRequest.classify(originalCommand: other.relayAttachCommand(window: "x")) == .attach(session: "x", proof: other))
+        }
+    }
+
+    @Test(arguments: [
+        "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L mission-control attach -t '=demo-a1b2c3'",
+        "tmux -L mission-control attach -t '=x'",
+        "attach demo 1800000000", "attach demo 1800000000 AAAA extra", "attach Demo 1800000000 AAAA",
+        "attach demo 18000x0000 AAAA", "attach demo  AAAA", "attach demo 1234567890123 AAAA", "attach demo 1800000000 AA+A",
+        "attach demo 1800000000 A", "attach demo 1800000000 \(String(repeating: "A", count: 129))", "attach  demo 1800000000 AAAA",
+        "attach demo 1800000000 AAAA;id", "attach demo 99999999999999999999 AAAA",
+    ])
+    func everyOtherAttachIsRefused(command: String) {
+        #expect(RelayRequest.classify(originalCommand: command) == .refused)
     }
 
     @Test(arguments: [
@@ -253,10 +280,15 @@ struct RelayTests {
         #expect(rig.errors.drain() == "mc-relay: Octopod is not running on the host\n")
     }
 
-    @Test func attachReplacesTheRelayWithTmuxAndNothingElse() {
+    @Test func attachAsksTheHostWithTheProofThenReplacesTheRelayWithTmux() throws {
+        let host = try FakeHost()
+        defer { host.stop() }
+        host.serve(lines: 2, reply: try reply(.attachAuthorized(window: "demo-1", allowed: true)))
         let rig = RelayRig()
         rig.installedTmux = ["/usr/local/bin/tmux", "/usr/bin/tmux"]
-        let status = rig.run(["--socket", "/nowhere.sock"], command: "tmux -L mission-control attach -t '=demo-1'")
+        let status = rig.run(["--socket", host.path], command: attachProof.relayAttachCommand(window: "demo-1"))
+        let lines = host.text.split(separator: "\n").map(String.init)
+        #expect(try LineCodec.decode(ClientMessage.self, from: Data(lines[1].utf8)) == .authorizeAttach(window: "demo-1", proof: attachProof))
         // The fake exec returns, as a failed execv would.
         #expect(status == Relay.failedStatus)
         #expect(rig.executed.count == 1)
@@ -268,9 +300,35 @@ struct RelayTests {
     @Test func attachWithoutTmuxFails() {
         let rig = RelayRig()
         rig.installedTmux = []
-        #expect(rig.run(["--socket", "/nowhere.sock"], command: "tmux -L mission-control attach -t '=demo'") == Relay.failedStatus)
+        #expect(rig.run(["--socket", "/nowhere.sock"], command: attachProof.relayAttachCommand(window: "demo")) == Relay.failedStatus)
         #expect(rig.executed.isEmpty)
         #expect(rig.errors.drain() == "mc-relay: tmux is not installed on the host\n")
+    }
+
+    /// Fail closed: no host, a refusal, an answer for another window, or "not allowed".
+    @Test func attachIsRefusedUnlessTheHostAllowsThisWindow() throws {
+        let refusal = "mc-relay: the Studio did not allow this terminal; confirm it with Touch ID\n"
+        let rig = RelayRig()
+        rig.installedTmux = ["/usr/bin/tmux"]
+        let command = attachProof.relayAttachCommand(window: "demo")
+        #expect(rig.run(["--socket", "/nowhere.sock"], command: command) == Relay.refusedStatus)
+        #expect(rig.errors.drain() == refusal)
+        let answers: [ServerMessage] = [
+            .error("Not done: confirm it with Touch ID on the laptop."), .attachAuthorized(window: "other", allowed: true),
+            .attachAuthorized(window: "demo", allowed: false),
+        ]
+        for answer in answers {
+            let host = try FakeHost()
+            defer { host.stop() }
+            host.serve(lines: 2, reply: try reply(answer))
+            // A rig of its own: draining closes the error pipe.
+            let asked = RelayRig()
+            asked.installedTmux = ["/usr/bin/tmux"]
+            #expect(asked.run(["--socket", host.path], command: command) == Relay.refusedStatus)
+            #expect(asked.errors.drain() == refusal)
+            #expect(asked.executed.isEmpty)
+        }
+        #expect(rig.executed.isEmpty)
     }
 
     @Test func aBrokenChannelEndsTheBridgeWithAnError() throws {

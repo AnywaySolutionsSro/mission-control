@@ -41,8 +41,9 @@ public struct RelayConfig: Equatable, Sendable {
 public enum RelayRequest: Equatable, Sendable {
     /// Bridge stdin and stdout to the control socket.
     case control
-    /// Attach to the app's tmux session with exactly this name.
-    case attach(session: String)
+    /// Attach to the app's tmux window with exactly this name, once the host has checked
+    /// `proof` (`PresenceStatement.attach`) and that it opened the window itself (SEC1 I1).
+    case attach(session: String, proof: PresenceProof)
     /// Carry one TCP connection to this Studio port, once the host allows it (P2).
     case forward(port: Int)
     case refused
@@ -52,12 +53,13 @@ public enum RelayRequest: Equatable, Sendable {
     /// What the app sends for the control channel; the socket path after it is ignored,
     /// since the relay only ever opens its own.
     static let controlPrefix = "nc -U "
-    /// What the app's live view sends, around the session name.
-    static let attachPrefixes = [
-        "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L \(tmuxServer) attach -t '=",
-        "tmux -L \(tmuxServer) attach -t '=",
-    ]
-    static let attachSuffix = "'"
+    /// What the app's live view sends: `attach <window> <unix seconds> <signature>`, the
+    /// signature DER in base64url without padding. A plain `tmux attach` is refused: the key
+    /// alone never reaches a terminal.
+    static let attachPrefix = PresenceProof.attachPrefix
+    static let maxSecondsDigits = 12
+    static let maxSignatureCharacters = 128
+    private static let signatureScalars = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".unicodeScalars)
     /// What the laptop's `RelayPortForwarder` sends, before the port number.
     static let forwardPrefix = "forward "
     static let maxPortDigits = 5
@@ -75,11 +77,28 @@ public enum RelayRequest: Equatable, Sendable {
         if command.hasPrefix(controlPrefix), isPlainSocketArgument(command.dropFirst(controlPrefix.count)) {
             return .control
         }
-        for prefix in attachPrefixes where command.hasPrefix(prefix) && command.hasSuffix(attachSuffix) {
-            let name = String(command.dropFirst(prefix.count).dropLast(attachSuffix.count))
-            return isValidSessionName(name) ? .attach(session: name) : .refused
+        if command.hasPrefix(attachPrefix) {
+            return attach(command.dropFirst(attachPrefix.count))
         }
         return .refused
+    }
+
+    /// `<window> <seconds> <signature>`: exactly three words, each from its own closed alphabet.
+    static func attach(_ text: Substring) -> RelayRequest {
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard words.count == 3, isValidSessionName(String(words[0])),
+              (1...maxSecondsDigits).contains(words[1].count), words[1].unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
+              let seconds = Int64(words[1]),
+              (1...maxSignatureCharacters).contains(words[2].count), words[2].unicodeScalars.allSatisfy(signatureScalars.contains),
+              let signature = signatureData(String(words[2]))
+        else { return .refused }
+        let proof = PresenceProof(signedAt: Date(timeIntervalSince1970: TimeInterval(seconds)), signature: signature)
+        return .attach(session: String(words[0]), proof: proof)
+    }
+
+    static func signatureData(_ text: String) -> Data? {
+        let standard = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        return Data(base64Encoded: standard + String(repeating: "=", count: (4 - standard.count % 4) % 4))
     }
 
     /// One optionally single-quoted argument drawn from `ShellQuote`'s safe alphabet.

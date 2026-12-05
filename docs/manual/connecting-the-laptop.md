@@ -36,7 +36,7 @@ Step 3 **Authorize the key on the Studio** offers two ways.
 
 Either way, one line is added to `~/.ssh/authorized_keys` on the Studio, and the old file is kept as a backup next to it. The Studio confirms with "Added to ~/.ssh/authorized_keys on this Mac.", "Replaced this key’s earlier line. The old file was kept as a backup next to it." or "This exact line is already installed." Installing asks for Touch ID or the password on the Studio.
 
-The line lets the key do three things only: talk to Octopod, attach to one of Octopod's sessions in the live terminal, and forward a live session's dev-server port. It never gives a shell.
+The line lets the key do three things only: talk to Octopod, attach to a terminal Octopod opened (a session open in a terminal, or Claude's sign-in) after a Touch ID confirmation on the laptop, and forward a live session's dev-server port. It never gives a shell. A laptop without an approval key can't show a Studio's terminal.
 
 Before you install, you can change what the line allows:
 
@@ -62,11 +62,12 @@ With the approval key in place, the Studio accepts some requests from the laptop
 - starting or resuming a session in **Accept edits**, **Plan** or **Allow everything** mode, and resuming an interrupted session (**Resume**, the restart banner) that runs in **Accept edits** or **Allow everything**;
 - switching a running session to **Allow everything**;
 - **Approve for this session** on any request;
-- opening a session in a terminal (**Open in terminal**);
+- opening a session in a terminal (**Open in terminal**), and each time the laptop shows a terminal of the Studio: a session open in a terminal, or Claude's sign-in. Touch ID confirms that one terminal; if you cancel, the terminal stays closed and says why;
 - adding or removing a project source;
 - **Delete for good** on a recent cleanup (deleting a folder from the Studio's Trash);
 - signing an agent in on the Studio: Claude's **Open sign-in in terminal**, and Codex's sign-in;
 - **Update** on an agent's card;
+- adding, editing, confirming (**check**) or deleting a Supervisor note, for exactly that note and text;
 - waking a session in **Accept edits** or **Allow everything** whose agent isn't running (after the Studio restarted, for example): the first message, command or restart you send it, or a supervisor card that acts on it, asks for Touch ID once ("wake a session that does not ask first"), then goes. Messages you send while the prompt is up go with it. If you cancel, nothing is sent and the messages show as not delivered, with **Send again**. Once the agent runs, nothing more is asked.
 
 The laptop asks for Touch ID (or the password) at the moment you do it. A confirmation is good for that one request, once, for two minutes, also across a restart of Octopod on the Studio ("Not done: that confirmation was already used."). If the Studio cannot record it, it refuses: "Not done: the Studio could not record the confirmation. Try again." If you cancel, the toast says "Not sent: confirming it with Touch ID is required." or "Not approved: authentication is required."

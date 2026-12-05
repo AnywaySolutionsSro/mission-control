@@ -137,6 +137,9 @@ extension HostEngine {
         case .watchPorts, .unwatchPorts, .authorizeForward:
             // Served by the control server's `PortWatcher`, per connection.
             return [.error("ports not available")]
+        case .authorizeAttach(let window, _):
+            // Presence was checked before this (`presenceStatement`): only the window is left.
+            return [.attachAuthorized(window: window, allowed: await isAttachable(window))]
 
         case .listArtifacts, .pinArtifact, .unpinArtifact, .readArtifactChunk, .prepareArtifactDownload,
              .readDownloadChunk, .releaseArtifactDownload:

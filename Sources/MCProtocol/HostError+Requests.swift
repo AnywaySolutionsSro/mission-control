@@ -44,7 +44,7 @@ extension ClientMessage {
              .previewGitAction(.project(let path), _), .fetchProjectLogo(let path), .findProjectLogos(let path),
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
-             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _),
+             .addSupervisorNote(let path, _, _), .deleteSupervisorNote(let path, _, _), .recordProposalControl(_, let path, _, _),
              .sendProposedReply(_, let path, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _),
              .readFolderTrust(_, let path), .trustFolder(_, let path, _):
             path
@@ -61,9 +61,9 @@ extension ClientMessage {
              .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
              .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
-             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _),
+             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id, _), .runHookTest(let id, _),
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
-             .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _),
+             .dismissProposalRecord(let id), .editNote(let id, _, _), .confirmNote(let id, _), .recordProposalControl(let id, _, _, _),
              .sendProposedReply(let id, _, _),
              .reviseBrief(let id, _, _), .confirmMcpChange(let id, _), .discardMcpChange(let id):
             id.uuidString

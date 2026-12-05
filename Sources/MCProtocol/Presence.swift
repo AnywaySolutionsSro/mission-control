@@ -23,12 +23,41 @@ public struct PresenceProof: Codable, Sendable, Hashable {
     }
 }
 
+extension PresenceProof {
+    /// How `mc-relay`'s attach command starts (`RelayRequest`).
+    public static let attachPrefix = "attach "
+
+    /// The remote command that asks `mc-relay` to attach to `window` with this proof of
+    /// `PresenceStatement.attach(window:)`: `attach <window> <unix seconds> <signature>`, the
+    /// DER signature in base64url without padding. Only characters a remote shell passes as
+    /// they are.
+    public func relayAttachCommand(window: String) -> String {
+        let seconds = String(Int64(signedAt.timeIntervalSince1970.rounded(.down)))
+        return [Self.attachPrefix + window, seconds, PresenceKeyText.encode(signature)].joined(separator: " ")
+    }
+}
+
 /// What a proof is about, so a proof for one request never fits another.
 public enum PresenceStatement: Equatable, Sendable {
     /// Approving decision `id`, whose detail hashes to `detailHash` (lowercase SHA-256 hex).
     case approve(id: UUID, detailHash: String)
     /// Starting (or resuming) a session in `projectPath` in a mode that does not ask.
-    case start(projectPath: String, mode: PermissionMode)
+    /// `bound` hashes the agent, the prompt and the conversation resumed
+    /// (`start(projectPath:mode:agent:prompt:conversationId:)`, SEC1 M1): a proof for one
+    /// never fits another. Nil is the form an older host checks (`HostFeature.boundPresence`).
+    case start(projectPath: String, mode: PermissionMode, bound: String? = nil)
+    /// Attaching to the Studio terminal window `window` through `mc-relay`
+    /// (`ClientMessage.authorizeAttach`, SEC1 I1): typing into that agent's own TUI.
+    case attach(window: String)
+    /// Saving a note with text hashing to `textHash` for `projectPath`
+    /// (`ClientMessage.addSupervisorNote`): durable memory every later run reads.
+    case addNote(projectPath: String, textHash: String)
+    /// Replacing note `id`'s text with text hashing to `textHash` (`ClientMessage.editNote`).
+    case editNote(id: UUID, textHash: String)
+    /// Vouching for note `id` again (`ClientMessage.confirmNote`).
+    case confirmNote(id: UUID)
+    /// Deleting note `id` of `projectPath` (`ClientMessage.deleteSupervisorNote`).
+    case deleteNote(projectPath: String, id: UUID)
     /// Kept for the old engine's `answerTrustPrompt`, which the host refuses (code
     /// `unavailable`) before any presence check.
     case trust(sessionId: String)
@@ -165,7 +194,13 @@ public enum PresenceStatement: Equatable, Sendable {
         let seconds = String(Int64(signedAt.timeIntervalSince1970.rounded(.down)))
         let fields: [String] = switch self {
         case .approve(let id, let detailHash): ["approve", id.uuidString.lowercased(), detailHash]
-        case .start(let projectPath, let mode): ["start", mode.rawValue, Self.hash(projectPath)]
+        case .start(let projectPath, let mode, nil): ["start", mode.rawValue, Self.hash(projectPath)]
+        case .start(let projectPath, let mode, let bound?): ["start-bound", mode.rawValue, Self.hash(projectPath), bound]
+        case .attach(let window): ["terminal-attach", Self.hash(window)]
+        case .addNote(let projectPath, let textHash): ["note-add", Self.hash(projectPath), textHash]
+        case .editNote(let id, let textHash): ["note-edit", id.uuidString.lowercased(), textHash]
+        case .confirmNote(let id): ["note-confirm", id.uuidString.lowercased()]
+        case .deleteNote(let projectPath, let id): ["note-delete", Self.hash(projectPath), id.uuidString.lowercased()]
         case .trust(let sessionId): ["trust", Self.hash(sessionId)]
         case .addSource(let path, let kind, let depth):
             ["source-add", kind?.rawValue ?? "auto", String(depth), Self.hash(path)]
@@ -199,6 +234,25 @@ public enum PresenceStatement: Equatable, Sendable {
         case .mcpUse(let agent, let off, let namesHash): ["mcp-use", agent.rawValue, off ? "off" : "on", namesHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
+    }
+
+    /// The start statement bound to what runs (SEC1 M1): the agent, the prompt (none is not
+    /// an empty one) and the conversation resumed, each after a NUL, hashed.
+    public static func start(
+        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?
+    ) -> PresenceStatement {
+        let fields = [agent.rawValue, prompt.map { "p" + $0 } ?? "-", conversationId.map { "c" + $0 } ?? "-"]
+        return .start(projectPath: projectPath, mode: mode, bound: hash(fields.joined(separator: "\u{0}")))
+    }
+
+    /// The statement for saving `text` as a note of `projectPath`: the text as sent, hashed.
+    public static func addNote(projectPath: String, text: String) -> PresenceStatement {
+        .addNote(projectPath: projectPath, textHash: hash(text))
+    }
+
+    /// The statement for giving note `id` the text `text`.
+    public static func editNote(id: UUID, text: String) -> PresenceStatement {
+        .editNote(id: id, textHash: hash(text))
     }
 
     /// The statement for a config change whose files will have `newHashes` (each file's

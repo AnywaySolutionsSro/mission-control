@@ -7,7 +7,8 @@ import MCProtocol
 /// sshd runs it for every connection made with that key, whatever the client asked for.
 /// It does one of three things and nothing else: bridge the connection to the host's
 /// control socket (telling the host first which device this is), replace itself with
-/// `tmux attach` to one named session of the app's own tmux server, or carry one TCP
+/// `tmux attach` to one named window of the app's own tmux server once the host allowed it
+/// for a presence proof (`RelayAttach`), or carry one TCP
 /// connection to a Studio loopback port the host names as a live session's dev server
 /// (`RelayForward`). It never starts a shell and never runs the client's text.
 public enum Relay {
@@ -52,9 +53,15 @@ public enum Relay {
         switch RelayRequest.classify(originalCommand: environment["SSH_ORIGINAL_COMMAND"]) {
         case .refused:
             return refuse("mc-relay: this key only opens Octopod", system)
-        case .attach(let session):
+        case .attach(let session, let proof):
             guard let tmux = tmuxCandidates.first(where: system.isExecutable) else {
                 return fail("mc-relay: tmux is not installed on the host", system)
+            }
+            guard RelayAttach.authorize(
+                window: session, proof: proof, config: config, connection: environment["SSH_CONNECTION"],
+                timeoutMs: system.forwardLimits.authorizationTimeoutMs)
+            else {
+                return refuse("mc-relay: the Studio did not allow this terminal; confirm it with Touch ID", system)
             }
             system.exec(tmux, ["tmux", "-L", RelayRequest.tmuxServer, "attach", "-t", "=" + session])
             return fail("mc-relay: could not start tmux", system)

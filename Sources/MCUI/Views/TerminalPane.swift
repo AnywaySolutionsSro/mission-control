@@ -67,7 +67,8 @@ public struct TerminalCommand: Equatable, Sendable {
         host: HostAddress?,
         system: TerminalSystem,
         sshOptions: SSHOptions? = nil,
-        access: TerminalAccess = .personal
+        access: TerminalAccess = .personal,
+        proof: PresenceProof? = nil
     ) -> Result<TerminalCommand, TerminalCommandError> {
         guard isValidSessionName(name), ShellQuote.isSafeRemoteArgument(name) else {
             return .failure(.unsafeSessionName)
@@ -81,7 +82,9 @@ public struct TerminalCommand: Equatable, Sendable {
             case .app(let app): identity = app
             case .unavailable: return .failure(.keyUnavailable)
             }
-            let remote = "PATH=\(extraPath):$PATH tmux -L \(tmuxServer) attach -t " + ShellQuote.quote(target)
+            // With the app's key and a proof, `mc-relay`'s own attach command (SEC1 I1); without
+            // a proof, the tmux command an older Studio's relay knows.
+            let remote = identity != nil ? proof.map { $0.relayAttachCommand(window: name) } ?? legacyRemote(target) : legacyRemote(target)
             return .success(TerminalCommand(
                 executable: "/usr/bin/ssh",
                 arguments: sshOptions?.with(identity: identity).arguments(host: host, remoteCommand: remote, tty: true)
@@ -95,6 +98,10 @@ public struct TerminalCommand: Equatable, Sendable {
             arguments: ["-L", tmuxServer, "attach", "-t", target],
             environment: environment
         ))
+    }
+
+    static func legacyRemote(_ target: String) -> String {
+        "PATH=\(extraPath):$PATH tmux -L \(tmuxServer) attach -t " + ShellQuote.quote(target)
     }
 
     static func isValidSessionName(_ name: String) -> Bool {
@@ -171,6 +178,26 @@ extension EnvironmentValues {
     /// The client's shared ssh options for live terminals; nil opens a plain `ssh -t`.
     @Entry public var sshOptions: SSHOptions? = nil
     @Entry public var terminalAccess: TerminalAccess = .personal
+    /// Proves presence for a laptop's attach through `mc-relay` (SEC1 I1); nil asks nothing.
+    @Entry public var terminalProver: TerminalProver? = nil
+}
+
+/// What a live terminal on a laptop needs before it attaches to a Studio window.
+public enum TerminalProof: Equatable, Sendable {
+    /// The Studio asks for none (an older host).
+    case notNeeded
+    case proof(PresenceProof)
+    /// No proof: the person declined, or this Mac has no approval key. The message says which.
+    case refused(String)
+}
+
+/// Asks for the proof of `PresenceStatement.attach(window:)` (`AppModel.terminalProof`).
+public struct TerminalProver: Sendable {
+    public let prove: @MainActor @Sendable (String) async -> TerminalProof
+
+    public init(prove: @escaping @MainActor @Sendable (String) async -> TerminalProof) {
+        self.prove = prove
+    }
 }
 
 /// A real terminal attached to the session's tmux window, or an error state.
@@ -182,14 +209,46 @@ struct TerminalPane: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.terminalFont) private var font
     @Environment(\.terminalAccess) private var access
+    @Environment(\.terminalProver) private var prover
     /// The raw session name: validated as-is, never a sanitized rewrite of it.
     let sessionName: String
     let host: HostAddress?
+    /// The proof asked for this window, once answered.
+    @State private var answer: (window: String, proof: TerminalProof)?
+
+    static let confirmMessage = "Confirm with Touch ID to show the Studio’s terminal here."
+
+    /// A laptop attaching with the app's key proves presence first (SEC1 I1).
+    var needsProof: Bool {
+        guard host != nil, prover != nil, case .app = access else { return false }
+        return true
+    }
 
     var body: some View {
+        if needsProof, let prover {
+            switch answer?.window == sessionName ? answer?.proof : nil {
+            case nil:
+                EmptyStateView(symbol: "touchid", title: "Confirm to show the terminal", message: Self.confirmMessage)
+                    .task(id: sessionName) {
+                        let window = sessionName
+                        answer = (window, await prover.prove(window))
+                    }
+            case .refused(let message)?:
+                EmptyStateView(symbol: "exclamationmark.triangle", title: "Can’t open this session", message: message)
+            case .proof(let proof)?:
+                terminal(proof: proof)
+            case .notNeeded?:
+                terminal(proof: nil)
+            }
+        } else {
+            terminal(proof: nil)
+        }
+    }
+
+    @ViewBuilder private func terminal(proof: PresenceProof?) -> some View {
         let theme = TerminalTheme.forScheme(colorScheme)
         switch TerminalCommand.attach(
-            sessionName: sessionName, host: host, system: system, sshOptions: sshOptions, access: access) {
+            sessionName: sessionName, host: host, system: system, sshOptions: sshOptions, access: access, proof: proof) {
         case .success(let command):
             switch surface {
             case .live:

@@ -111,9 +111,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// page's notes list or a "Proposed note" card. The host cleans and bounds the text and
     /// answers nothing, or an error; every client on the page gets the new `projectState`.
     /// A host that predates it answers "unsupported message".
-    case addSupervisorNote(projectPath: String, text: String)
-    /// Deletes one of a listed project's notes; answered like `addSupervisorNote`.
-    case deleteSupervisorNote(projectPath: String, id: UUID)
+    /// From a laptop it needs a proof of `PresenceStatement.addNote` (`HostFeature.boundPresence`).
+    case addSupervisorNote(projectPath: String, text: String, proof: PresenceProof? = nil)
+    /// Deletes one of a listed project's notes; answered like `addSupervisorNote`. From a
+    /// laptop it needs a proof of `PresenceStatement.deleteNote`.
+    case deleteSupervisorNote(projectPath: String, id: UUID, proof: PresenceProof? = nil)
     // The Supervisor as a development assistant. A client sends these only to a host that
     // announces `HostFeature.supervisorAssistant` (`ClientMessage.requiredFeature`); a host
     // that predates them skips the line.
@@ -142,9 +144,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Dismisses an open proposal record; it can never be carried out after that.
     case dismissProposalRecord(id: UUID)
     /// The user's new text for a saved note, project or global; it also confirms the note.
-    case editNote(id: UUID, text: String)
-    /// The user vouches for a saved note again ("check" in the memory view).
-    case confirmNote(id: UUID)
+    /// From a laptop it needs a proof of `PresenceStatement.editNote`.
+    case editNote(id: UUID, text: String, proof: PresenceProof? = nil)
+    /// The user vouches for a saved note again ("check" in the memory view). From a laptop it
+    /// needs a proof of `PresenceStatement.confirmNote`.
+    case confirmNote(id: UUID, proof: PresenceProof? = nil)
     /// Subscribes this client to every note (the memory view): answered with `memoryNotes`,
     /// sent again after every change of any note. Sent only to a host that announces
     /// `HostFeature.memoryView`.
@@ -228,6 +232,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// connection reach `port`? The host answers `forwardAuthorized`. An allowed forward
     /// holds one of the host's `PortWatcher.maxForwards` leases until this connection ends.
     case authorizeForward(port: Int)
+    /// Sent by `mc-relay` before it attaches to the Studio terminal window `window`: may this
+    /// connection type into it? Needs a proof of `PresenceStatement.attach` from a laptop; the
+    /// host answers `attachAuthorized`, allowing only a window it opened itself (a session's
+    /// hand-off window, or a sign-in window while open).
+    case authorizeAttach(window: String, proof: PresenceProof? = nil)
     /// The supervisor panel (every area): subscribes this client to the thread that belongs
     /// to no project; the host answers with `supervisorThread` and the budget.
     case openSupervisor
@@ -518,6 +527,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
     /// `address.forwardTarget`), or nil when the port may not be reached.
     case forwardAuthorized(port: Int, address: ListenAddress?)
+    /// The answer to `authorizeAttach`: whether `mc-relay` may attach to `window`.
+    case attachAuthorized(window: String, allowed: Bool)
     /// R1-auth: the sign-in pages a session watched for its ports shows, each waiting on a
     /// localhost callback the session listens on (empty once there are none). SignIn.swift.
     case signInLinks(sessionId: String, links: [SignInLink])

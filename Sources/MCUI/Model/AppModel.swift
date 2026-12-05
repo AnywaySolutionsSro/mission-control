@@ -581,7 +581,7 @@ public final class AppModel {
             suggestions.apply(items: items, more: more, mutes: mutes)
         case .updateProgress(let id, let state, let logTail):
             applySuggestionProgress(id: id, state: state, logTail: logTail)
-        case .pong, .ports, .forwardAuthorized, .signInLinks, .linePart:
+        case .pong, .ports, .forwardAuthorized, .attachAuthorized, .signInLinks, .linePart:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return

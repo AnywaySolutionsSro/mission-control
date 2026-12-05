@@ -80,7 +80,7 @@ Three client messages of the terminal engine stay decodable, so an older client 
 `TerminalPane` (`Sources/MCUI/Views/TerminalPane.swift`) shows a window with SwiftTerm. `TerminalCommand` builds the process:
 
 - on the Studio, `tmux -L mission-control attach -t =<name>`;
-- on the laptop, the same command over ssh with a TTY. With the app's key, `mc-relay` recognises exactly this command and replaces itself with `tmux attach`.
+- on the laptop, over ssh with a TTY. With the user's own key it is the same command. With the app's key, and a host that announces `HostFeature.boundPresence`, the pane first asks for Touch ID and sends `attach <window> <seconds> <signature>`; `mc-relay` asks the host (`authorizeAttach`) and only then replaces itself with `tmux attach`. A declined prompt leaves the pane showing a refusal. With an older host the pane sends the tmux command, which that host's relay expects. See [presence-and-phone.md](presence-and-phone.md#terminal-attach).
 
 ## Removed with the old engine
 
