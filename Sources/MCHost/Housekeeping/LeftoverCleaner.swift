@@ -76,7 +76,8 @@ extension LeftoverScanner {
 /// are at that moment, and is removed only when it is still in the class the scan put it
 /// in and is still the same folder (device and inode):
 /// - a worktree goes through git itself (`git worktree remove`, which refuses a dirty one,
-///   then `git branch -d`, which refuses an unmerged one; never the forcing forms);
+///   then `git branch -d`, which refuses an unmerged one; never the forcing forms), after its
+///   exports are moved to the project (`SessionExport.rescue`; it stays when they cannot be);
 /// - what the app made and can make again, and an ended broker's journal and socket, is
 ///   deleted for good, through `SafeRemover`, inside its owning root (the app's worktrees
 ///   folder for a build folder, its kind's folder for a cache, the brokers' folder for a
@@ -95,6 +96,7 @@ struct LeftoverCleaner: Sendable {
     static let trashFailed = "could not be moved to the Trash"
     static let gitRefused = "git refused to remove the worktree"
     static let deleteFailed = "could not be deleted"
+    static let exportsKept = "its exports could not be moved to the project"
 
     let git: GitRunner
     /// Moves a folder away and says where it is now; nil when it could not.
@@ -167,6 +169,8 @@ struct LeftoverCleaner: Sendable {
     /// (`GitHardening.overrides`), also for the status it runs inside the worktree.
     private func removeWorktree(_ leftover: Leftover) async -> Verdict {
         let path = leftover.item.path
+        // git would delete them with the worktree: they go to the project first.
+        guard SessionExport.rescue(from: path, into: leftover.project) != nil else { return .left(Self.exportsKept) }
         let removed = try? await git.git(GitCommands.worktreeRemove(path: path), in: leftover.project, touching: [path])
         guard removed?.status == 0 else { return .left(Self.gitRefused) }
         if let branch = leftover.branch {

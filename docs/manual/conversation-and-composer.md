@@ -181,7 +181,7 @@ From the MacBook, a command that changes what the agent may do or load asks for 
 
 A command only the agent's own terminal can do answers "This needs the agent's own terminal: use Open in terminal."
 
-**Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". The first export also puts a `.gitignore` in `.octopod`, so exports are not committed. Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
+**Export** writes the conversation as a Markdown file in the project folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/… in the project folder". A session in a separate worktree exports to the project folder too, not to its worktree, so the export stays when the worktree is removed. The first export also puts a `.gitignore` in `.octopod`, so exports are not committed. Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
 
 **Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, another user's home folder, `/Volumes`, `/tmp`, the system's folders, your `.claude`, `.codex`, `.ssh` and `Library` folders, and Octopod's own data and upload folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
 

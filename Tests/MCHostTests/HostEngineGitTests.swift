@@ -15,13 +15,13 @@ import Testing
 
         init(
             respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in .ok() },
-            scripts: [String: AgentScript] = DriveScripts.idle
+            scripts: [String: AgentScript] = DriveScripts.idle, timeline: TimelineService? = nil
         ) throws {
             let fixture = try GitFixture()
             try fixture.setGh("auth-status", "1")
             self.fixture = fixture
             let logs = logs
-            h = try EngineHarness(respond: respond, log: logs.append, git: { root in
+            h = try EngineHarness(respond: respond, log: logs.append, timeline: timeline, git: { root in
                 GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh, ghPrograms: GitFixture.ghPrograms, installs: GitFixture.installs), log: logs.append)
             }, alsoProjects: ["real"], review: ChangeReview(tools: GitFixture.tools()), scripts: scripts)
             repo = h.base.appendingPathComponent("projects/real").path
@@ -100,6 +100,33 @@ import Testing
             #expect(await r.h.engine.handle(.retire(sessionId: session.id)).isEmpty)
             #expect(!FileManager.default.fileExists(atPath: path))
             #expect(try r.git(["branch", "--format=%(refname:short)"]) == "main")
+        }
+    }
+
+    /// REV2: an export is written to the project, never the worktree; one left in the
+    /// worktree (by an earlier build) is moved to the project when the session ends.
+    @Test func endingAWorktreeSessionKeepsEveryExport() async throws {
+        let r = try Rig(timeline: DriveScripts.timeline())
+        defer { r.cleanup() }
+        do {
+            let session = try await r.startIsolated()
+            let path = try #require(await r.h.engine.git.worktreePath(of: session.id))
+            let name = SessionExport.fileName(sessionId: session.id, at: r.h.clock.now)
+            let reply = await r.h.engine.handle(.runCommand(sessionId: session.id, command: .export))
+            #expect(reply == [.commandOutput(
+                sessionId: session.id, command: .export, output: .text("Exported to .octopod/exports/\(name) in the project folder"))])
+            #expect(FileManager.default.fileExists(atPath: r.repo + "/.octopod/exports/" + name))
+            #expect(!FileManager.default.fileExists(atPath: path + "/.octopod"))
+            #expect(try r.git(["status", "--porcelain"]) == "")
+            // An older build's export in the worktree, with the same name as the new one.
+            #expect(SessionExport.write("old", name: name, checkout: path) == .success(".octopod/exports/" + name))
+            #expect(await r.h.engine.handle(.retire(sessionId: session.id)).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: path))
+            let kept = try FileManager.default.contentsOfDirectory(atPath: r.repo + "/.octopod/exports").sorted()
+            let renamed = (name as NSString).deletingPathExtension + "-2.md"
+            #expect(kept == [name, renamed].sorted())
+            #expect(try String(contentsOfFile: r.repo + "/.octopod/exports/" + renamed, encoding: .utf8) == "old")
+            #expect(r.logs.contains("git: moved 1 exports of \(session.id) to the project's .octopod/exports"))
         }
     }
 

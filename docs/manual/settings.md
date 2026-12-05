@@ -57,7 +57,7 @@ On the Studio only. Press **Save** under the card; the running host applies the 
 
 **Clean up automatically** does this by itself, and nothing else:
 
-- A worktree Octopod made goes through git once its session ended and its commits are merged (and pushed, when the project has a remote). Files git ignores in the worktree go with it.
+- A worktree Octopod made goes through git once its session ended and its commits are merged (and pushed, when the project has a remote). Files git ignores in the worktree go with it, except conversation exports: they move to the project's `.octopod/exports` first.
 - Build folders in those worktrees are deleted for good: a build makes them again.
 - Old build folders in checkouts where Octopod ran a session (or that you list) and old scratchpads of sessions Octopod ran go to the Trash.
 - Everything else waits for your click on Home.

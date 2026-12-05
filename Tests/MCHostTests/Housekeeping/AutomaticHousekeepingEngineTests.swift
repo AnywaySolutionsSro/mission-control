@@ -320,6 +320,27 @@ extension StreamRecorder {
         #expect(await r.h.engine.cleanups().isEmpty)
     }
 
+    /// REV2: an app worktree's exports go to the project before git removes it; when they
+    /// cannot, it stays.
+    @Test func anAppWorktreesExportsGoToTheProjectFirst() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        let moved = try await r.appWorktree("ended-a")
+        #expect(SessionExport.write("kept", name: "a.md", checkout: moved) == .success(".octopod/exports/a.md"))
+        let stuck = try await r.appWorktree("ended-b")
+        #expect(SessionExport.write("stuck", name: "b.md", checkout: stuck) == .success(".octopod/exports/b.md"))
+        try FileManager.default.createDirectory(atPath: stuck + "/.octopod/exports/sub", withIntermediateDirectories: true)
+        for path in [moved, stuck] { r.age(path) }
+        await r.start()
+        await r.tick(after: 601)
+        #expect(!r.exists(moved))
+        #expect(try String(contentsOfFile: r.project + "/.octopod/exports/a.md", encoding: .utf8) == "kept")
+        #expect(r.exists(stuck + "/.octopod/exports/sub"))
+        #expect(try String(contentsOfFile: r.project + "/.octopod/exports/b.md", encoding: .utf8) == "stuck")
+        #expect(r.logs.lines.contains("host: housekeeping left \(stuck): its exports could not be moved to the project"))
+        #expect(await r.h.engine.cleanups().map(\.path) == [moved])
+    }
+
     @Test func theTickDoesNotSpinAndASessionEndingMakesARunDueInFiveMinutes() async throws {
         let r = try await HousekeepingRig()
         defer { r.cleanup() }
