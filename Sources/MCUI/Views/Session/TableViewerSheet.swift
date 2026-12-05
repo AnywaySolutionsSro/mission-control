@@ -3,23 +3,32 @@ import SwiftUI
 
 /// Hosts the full table view for every table under it: puts a `TableOpener` in the
 /// environment and shows the opened table in a sheet over the window. Closed with the
-/// window's content (the app lock takes it away with the rest).
+/// window's content (the app lock takes it away with the rest). `presence` tells the model
+/// while the view is up, so the session's menu chords leave the session behind it alone.
 struct TableViewerHost: ViewModifier {
     @State private var viewer: TableViewerModel?
     var pasteboard: PasteboardWriter = .general
+    var presence: @MainActor (Bool) -> Void = { _ in }
 
     func body(content: Content) -> some View {
         content
             .environment(\.tableOpener, TableOpener(open: open))
-            .sheet(item: $viewer, content: TableViewerSheet.init)
+            .sheet(item: $viewer, onDismiss: dismissed, content: TableViewerSheet.init)
     }
 
     func open(_ table: MarkdownTable) {
         viewer = TableViewerModel(table: table, pasteboard: pasteboard, close: close)
+        presence(true)
     }
 
     func close() {
         viewer = nil
+        presence(false)
+    }
+
+    /// However the sheet went (Escape, the lock): the view is no longer up.
+    func dismissed() {
+        presence(false)
     }
 }
 

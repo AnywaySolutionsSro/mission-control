@@ -137,7 +137,8 @@ public final class McpServersModel {
     }
 
     /// Back, or close. A confirmation that is left is discarded on the host too, with the
-    /// secrets its preview holds.
+    /// secrets its preview holds. Leaving a change that is running discards its token too, so
+    /// a Run still waiting for Touch ID is refused; one already sent may have been made.
     public func cancel() {
         switch phase {
         case .list: close()
@@ -145,8 +146,25 @@ public final class McpServersModel {
         case .confirm(let preview):
             send(.discardMcpChange(token: preview.token))
             phase = .list
-        case .running: return
+        case .running(let preview):
+            send(.discardMcpChange(token: preview.token))
+            leaveUnanswered()
         }
+    }
+
+    static let unansweredNotice = "The Studio didn’t answer. The change may or may not have been made: press Refresh to read the list again."
+
+    /// The link to the Studio dropped: nothing more is coming for this sheet. A list still
+    /// loading stops, and a change that is running goes back to the list unanswered.
+    func linkLost() {
+        loading.removeAll()
+        if case .running = phase { leaveUnanswered() }
+    }
+
+    /// A change whose result will not come: back to the list, saying it may have been made.
+    private func leaveUnanswered() {
+        phase = .list
+        notice = McpNotice(succeeded: false, text: Self.unansweredNotice)
     }
 
     /// Save: the form's change, when it is valid, goes to the host for a preview.

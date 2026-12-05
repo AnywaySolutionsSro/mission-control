@@ -267,4 +267,16 @@ struct AppLockPromptOutcomeTests {
         await lock.unlock()
         #expect(!lock.isLocked)
     }
+
+    @Test(.timeLimit(.minutes(15))) func anApprovalsSuccessDoesNotUnlockALockThatCameDuringThePrompt() async {
+        let lock = makeLock()
+        lock.activate()
+        authenticator.holds = true
+        let approval = Task { await lock.authorize(pendingRecord(1, ruleReason: nil)) }
+        #expect(await until { authenticator.isPrompting })
+        lock.lock()
+        authenticator.release()
+        #expect(await !approval.value)
+        #expect(lock.isLocked)
+    }
 }

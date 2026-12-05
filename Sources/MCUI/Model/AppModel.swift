@@ -431,6 +431,8 @@ public final class AppModel {
     public let mcp = McpServersModel()
     /// The MCP servers turned off in Octopod (`AppModel+McpOff`).
     public let mcpOff = McpOffModel()
+    /// The full table view (`TableViewerHost`) covers the window (`tableViewChanged`).
+    public internal(set) var isTableViewOpen = false
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
@@ -730,6 +732,7 @@ public final class AppModel {
             memoryLinkLost()
             assistantCards.linkLost()
             grants.linkLost()
+            mcp.linkLost()
             supervisorPanelLinkLost()
             newSessionLinkLost()
             linkReset()

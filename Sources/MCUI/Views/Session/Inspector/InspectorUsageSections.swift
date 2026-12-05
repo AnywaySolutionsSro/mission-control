@@ -81,7 +81,8 @@ struct InspectorUsageSection: View {
 }
 
 /// The inspector's MCP servers part: each server's state, with Sign in on one that needs it
-/// (`McpServerRow`), and the MCP servers panel. Shown while the session lists servers.
+/// (`McpServerRow`), and the MCP servers panel. Shown while the session lists servers. A
+/// server turned off in Octopod gets no Sign in and doesn't count as needing one.
 struct InspectorMcpSection: View {
     let model: AppModel
     let session: SessionRowModel
@@ -90,10 +91,12 @@ struct InspectorMcpSection: View {
     var body: some View {
         let servers = PanelServer.rows(model.catalog(for: session.id)?.mcp ?? [])
         if !servers.isEmpty {
-            let waiting = servers.filter { $0.state == .needsAuth }.count
-            InspectorSectionView(section: .mcp, store: store, count: Self.count(servers.count, needSignIn: waiting)) {
+            let off = model.mcpOffNames(session.agent)
+            InspectorSectionView(section: .mcp, store: store, count: Self.count(servers.count, needSignIn: Self.needSignIn(servers, off: off))) {
                 ForEach(servers) { server in
-                    McpServerRow(server: server, signInTitle: model.mcpSignInTitle(for: session.agent), onSignIn: signIn)
+                    McpServerRow(
+                        server: server, signInTitle: model.mcpSignInTitle(for: session.agent), onSignIn: signIn,
+                        isOffInOctopod: off.contains(server.name))
                 }
                 if !model.isInTerminal(session.id) {
                     InspectorLink(title: SessionPanel.mcp.title + "…", symbol: SessionPanel.mcp.symbol, action: openPanel)
@@ -107,8 +110,14 @@ struct InspectorMcpSection: View {
         needSignIn == 0 ? "\(total)" : "\(total) · \(needSignIn) need sign-in"
     }
 
+    /// The servers waiting for a sign-in that Octopod's sessions use.
+    static func needSignIn(_ servers: [PanelServer], off: Set<String>) -> Int {
+        servers.filter { $0.state == .needsAuth && !off.contains($0.name) }.count
+    }
+
+    /// Opens the session's MCP panel, where the sign-in page shows, and starts the sign-in.
     func signIn(_ server: String) {
-        model.signInMcp(server: server, sessionId: session.id)
+        model.signInMcpFromInspector(server: server, sessionId: session.id)
     }
 
     func openPanel() {

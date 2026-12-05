@@ -210,14 +210,15 @@ extension AppModel {
     // MARK: Commands
 
     /// `⌘T`, `⌘.`, `⌘E`, `⌘K` and `⌘⇧A`, which work whatever has the keyboard (they are menu
-    /// commands too); nil for every other intent. `⌘L` is `focusComposerByKey`'s.
+    /// commands too); nil for every other intent. `⌘L` is `focusComposerByKey`'s. Under an
+    /// open sheet (`hasOpenSheet`) those that act on the session behind it do nothing.
     func performSessionCommand(_ intent: KeyIntent) -> Bool? {
         switch intent {
         case .toggleTerminal: toggleTerminal()
-        case .interrupt: interruptShown()
-        case .endSession: endSessionKey()
-        case .renameSession: renameShown()
-        case .openPalette: togglePalette()
+        case .interrupt: !hasOpenSheet && interruptShown()
+        case .endSession: !hasOpenSheet && endSessionKey()
+        case .renameSession: !hasOpenSheet && renameShown()
+        case .openPalette: (palette != nil || !hasOpenSheet) && togglePalette()
         case .openAgents: toggleAgents()
         case .jumpToLatest: jumpToLatestByKey()
         default: nil

@@ -220,6 +220,28 @@ struct HandoffModelTests {
         #expect(handoffs.isEmpty)
     }
 
+    /// The MCP servers sheet and the full table view are sheets too: the session's chords
+    /// leave the session behind them alone. ⌘K still closes a palette that is open.
+    @Test func theSessionsChordsWaitUnderTheMcpSheetAndTheTableView() {
+        let model = makeModel(open: Self.working)
+        model.apply(hostFeatures: [.structuredSessions, .mcpServers])
+        let chords: [KeyIntent] = [.toggleTerminal, .interrupt, .endSession, .renameSession, .openPalette]
+        model.openMcpServers(projectPath: nil)
+        #expect(model.mcp.sheet != nil && model.hasOpenSheet)
+        #expect(chords.allSatisfy { !model.perform($0) })
+        model.mcp.close()
+        model.tableViewChanged(true)
+        #expect(chords.allSatisfy { !model.perform($0) })
+        #expect(handoffs.isEmpty && !sent.all.contains { if case .interrupt = $0 { true } else { false } })
+        model.tableViewChanged(false)
+        #expect(model.perform(.openPalette) && model.palette != nil)
+        model.tableViewChanged(true)
+        #expect(model.perform(.openPalette) && model.palette == nil)
+        model.tableViewChanged(false)
+        #expect(model.perform(.interrupt))
+        #expect(model.perform(.renameSession))
+    }
+
     /// A hand-off is never queued: offline, for an unknown agent or a session already in a
     /// terminal, nothing is sent.
     @Test func nothingIsSentThatCannotBeActedOn() {

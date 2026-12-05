@@ -81,11 +81,11 @@ After a decision moves the keyboard to the next waiting card, and when the windo
 |---|---|
 | ⌘L | Move the keyboard to the composer |
 | ⌘⇧L | Move the keyboard to the conversation |
-| ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T (after a moment) is the yes. Nothing while a sheet is open |
-| ⌘. | Interrupt the agent's current turn |
-| ⌘E, then ⌘E again | End the session |
-| ⌘⇧R | Rename the session |
-| ⌘K | Open or close the command palette, with the session's commands first |
+| ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T (after a moment) is the yes. Nothing while a sheet is open (a panel, the review, New session, a sign-in, MCP servers, the full table view) |
+| ⌘. | Interrupt the agent's current turn. Nothing while a sheet is open |
+| ⌘E, then ⌘E again | End the session. Nothing while a sheet is open |
+| ⌘⇧R | Rename the session. Nothing while a sheet is open |
+| ⌘K | Open or close the command palette, with the session's commands first. It doesn't open while a sheet is open |
 | ⇧⌘A | Open or close the Agents view |
 
 On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
