@@ -93,7 +93,7 @@ struct TableViewerSheet: View {
     func row(_ position: Int) -> some View {
         HStack(spacing: 0) {
             ForEach(0..<model.table.columnCount, id: \.self) { column in
-                TableViewerCell(model: model, position: TableCellPosition(row: position, column: column))
+                TableViewerCell(model: model, position: TableCellPosition(row: position, column: column), focus: focusGrid)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -155,6 +155,8 @@ struct TableViewerToolbar: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: Metrics.searchWidth)
                 .focused(filterFocus, equals: .filter)
+                .onSubmit(focusGrid)
+                .onKeyPress(.downArrow, action: moveDown)
             Menu {
                 ForEach(TableExport.Format.allCases, id: \.self, content: copyItems)
             } label: {
@@ -166,6 +168,16 @@ struct TableViewerToolbar: View {
                 .keyboardShortcut(.cancelAction)
                 .fixedSize()
         }
+    }
+
+    func moveDown() -> KeyPress.Result {
+        focusGrid()
+        return .handled
+    }
+
+    /// Return or Down in the filter field moves to the grid.
+    func focusGrid() {
+        filterFocus.wrappedValue = .grid
     }
 
     @ViewBuilder func copyItems(_ format: TableExport.Format) -> some View {
@@ -259,6 +271,8 @@ struct TableViewerHeaderCell: View {
 struct TableViewerCell: View {
     let model: TableViewerModel
     let position: TableCellPosition
+    /// Called after a click, to move keyboard focus to the grid.
+    var focus: () -> Void = {}
 
     var body: some View {
         let isCursor = model.cursor == position
@@ -273,6 +287,7 @@ struct TableViewerCell: View {
 
     func click() {
         select(extending: NSEvent.modifierFlags.contains(.shift))
+        focus()
     }
 
     func select(extending: Bool) {

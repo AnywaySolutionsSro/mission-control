@@ -293,6 +293,16 @@ struct TableViewerModelTests {
         #expect(closes.count == 1)
     }
 
+    @Test func anUnlistedKeyNeverClosesTheView() {
+        let closes = Closes()
+        let model = model { closes.count += 1 }
+        model.perform(.confirm)
+        model.perform(.interrupt)
+        #expect(closes.count == 0)
+        model.perform(.cancel)
+        #expect(closes.count == 1)
+    }
+
     @Test func anEmptyViewIgnoresMovesAndSelectAll() {
         let model = model()
         model.setFilter("nothing matches")
@@ -345,6 +355,10 @@ struct TableViewerModelTests {
         header.dragEnded(TableResizeDrag(translation: .zero))
         #expect(model.widths[1] == TableColumnLayout(measures: model.table.fullMeasures, bounds: TableColumnLayout.full).natural[1] + TableViewerModel.sortRoom + 30)
         let cell = TableViewerCell(model: model, position: TableCellPosition(row: 0, column: 0))
+        var focused = 0
+        let focusing = TableViewerCell(model: model, position: TableCellPosition(row: 0, column: 1), focus: { focused += 1 })
+        focusing.click()
+        #expect(focused == 1)
         cell.click()
         #expect(model.cursor == TableCellPosition(row: 0, column: 0))
         TableViewerCell(model: model, position: TableCellPosition(row: 1, column: 1)).select(extending: true)
@@ -358,6 +372,8 @@ struct TableViewerModelTests {
         let items = NSHostingView(rootView: VStack { toolbar.copyItems(.tsv) })
         items.layoutSubtreeIfNeeded()
         #expect(items.fittingSize.height > 0)
+        toolbar.focusGrid()
+        #expect(toolbar.moveDown() == .handled)
         sheet.focusGrid()
         sheet.focusFilter()
         #expect(TableViewerSheet.droppedNote(model.table).contains("0 more rows"))
