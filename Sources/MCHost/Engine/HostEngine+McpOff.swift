@@ -7,6 +7,9 @@ import MCProtocol
 struct McpOffAsked: Equatable {
     let generation: Int
     var listed = false
+    /// How many times asking for the servers failed in this launch: one failure allows one
+    /// more ask, on the next catalog.
+    var listFailures = 0
     var sent: Set<String> = []
 }
 
@@ -57,7 +60,8 @@ extension HostEngine {
             useMcpOff(after, for: agent)
             log("host: \(named.count) MCP server(s) of \(agent.rawValue) turned \(off ? "off" : "on") in Octopod")
         }
-        toggleRunning(agent, named, enabled: !off)
+        // Back on: only what was in the set; a name that was not off sends nothing.
+        toggleRunning(agent, off ? named : before.intersection(named), enabled: !off)
         let message = ServerMessage.mcpServersOff(mcpServersOff(agent))
         broadcast(message)
         return [message]
@@ -87,7 +91,27 @@ extension HostEngine {
         guard !asked.listed else { return }
         asked.listed = true
         compose.mcpOff[session.id] = asked
-        Task { _ = try? await driver.perform(.mcpList) }
+        let sessionId = session.id
+        Task { [weak self] in
+            do {
+                _ = try await driver.perform(.mcpList)
+            } catch {
+                await self?.mcpListFailed(sessionId, generation)
+            }
+        }
+    }
+
+    /// Asking a launch for its servers failed: logged, and the next catalog of the same launch
+    /// asks once more. A second failure is final for that launch (its `system/init` list still
+    /// turns the servers off).
+    private func mcpListFailed(_ sessionId: String, _ generation: Int) {
+        log("host: asking a session for its MCP servers failed")
+        // The same launch only: a session gone or launched again starts afresh.
+        if var asked = compose.mcpOff[sessionId], asked.generation == generation {
+            asked.listFailures += 1
+            asked.listed = asked.listFailures > 1
+            compose.mcpOff[sessionId] = asked
+        }
     }
 
     /// The session's agent listed `servers`: each turned-off one that is not off yet, and
@@ -103,13 +127,19 @@ extension HostEngine {
         Task { await Self.toggle(due, enabled: false, on: driver, log: log) }
     }
 
-    /// Turns `names` off (or back on) in every running session of `agent` that lists them.
+    /// Turns `names` off in every running session of `agent` that lists them on, or back on
+    /// where this launch was turned off by Octopod (`McpOffAsked.sent`): a server the user or
+    /// Claude turned off is never turned on here.
     private func toggleRunning(_ agent: AgentKind, _ names: Set<String>, enabled: Bool) {
         for session in storedSessions(of: agent).sorted(by: { $0.id < $1.id }) {
             guard let (driver, generation) = mcpOffDriver(session) else { continue }
-            let listed = (compose.mcp[session.id] ?? []).map(\.name).filter(names.contains)
-            guard !listed.isEmpty else { continue }
             var asked = askedMcpOff(session.id, generation)
+            let servers = (compose.mcp[session.id] ?? []).filter { names.contains($0.name) }
+            // On: only what Octopod turned off in this launch. Off: never one already off.
+            let listed = enabled
+                ? servers.map(\.name).filter(asked.sent.contains)
+                : servers.filter { $0.state != .disabled && !asked.sent.contains($0.name) }.map(\.name)
+            guard !listed.isEmpty else { continue }
             if enabled { asked.sent.subtract(listed) } else { asked.sent.formUnion(listed) }
             compose.mcpOff[session.id] = asked
             Task { await Self.toggle(listed, enabled: enabled, on: driver, log: log) }
