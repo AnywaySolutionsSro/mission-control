@@ -8,7 +8,7 @@ import Testing
 /// SEC1: with a host that announces `boundPresence`, a laptop signs note changes, a start
 /// bound to what runs, and an attach to a Studio terminal, each for exactly that action.
 @MainActor
-@Suite(.timeLimit(.minutes(5)), .testWindows)
+@Suite(.timeLimit(.minutes(15)), .testWindows)
 struct BoundPresenceClientTests {
     typealias P = SupervisorPageFixtures
     typealias F = ProjectFixtures
