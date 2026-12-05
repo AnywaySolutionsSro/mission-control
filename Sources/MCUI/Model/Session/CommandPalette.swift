@@ -19,6 +19,8 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
         case supervisor(SupervisorPaletteRows.Row), askSupervisor(String)
         /// ⌘K only: the next step of the goals on screen, opened as the board's Return opens it.
         case startStep(UUID)
+        /// ⌘K only: locks the app now, as ⌃⌘L does (`AppModel.lockApp`).
+        case lockApp
     }
 
     public enum RewindKind: Equatable, Sendable {
@@ -39,6 +41,7 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
     public var keyHint: String? {
         if id == CommandPalette.agentsRow.id { return ShortcutCatalog.hint(for: .openAgents) }
         if case .askSupervisor = action { return ShortcutCatalog.hint(for: .askSupervisor) }
+        if action == .lockApp { return ShortcutCatalog.hint(for: .lockApp) }
         return nil
     }
 

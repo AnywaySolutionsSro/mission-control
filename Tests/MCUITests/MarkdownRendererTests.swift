@@ -49,8 +49,14 @@ enum MD {
         switch block {
         case .paragraph(let s), .heading(_, let s), .quote(let s): [s]
         case .bulletList(let items), .numberedList(_, let items): items
+        case .table(let table): ([table.header] + table.rows).flatMap { $0.map(\.text) }
         case .code, .rule: []
         }
+    }
+
+    static func table(_ block: MarkdownBlock?) -> MarkdownTable? {
+        guard case .table(let table) = block else { return nil }
+        return table
     }
 
     static func allText(_ blocks: [MarkdownBlock]) -> String {
@@ -228,46 +234,13 @@ struct MarkdownBlockTests {
         #expect(MarkdownLine.language(String(repeating: "a", count: 24)) == String(repeating: "a", count: 24))
     }
 
-    @Test func pipeTablesBecomeAlignedCode() {
-        let source = """
-        | Route | **Score** |
-        |:------|------:|
-        | /pricing | 31 |
-        | /blog |
-        | [x](https://e.example) | 1 | extra |
-
-        after
-        """
-        let blocks = MD.render(source)
-        #expect(MD.code(blocks[0])?.language == MarkdownRenderer.tableLanguage)
-        let pad = { (text: String, width: Int) in text + String(repeating: " ", count: width - text.count) }
-        #expect(MD.code(blocks[0])?.text == [
-            pad("Route", 21) + "  Score",
-            String(repeating: "─", count: 21) + "  " + String(repeating: "─", count: 5),
-            pad("/pricing", 21) + "  31",
-            "/blog",
-            "x [https://e.example]  1",
-        ].joined(separator: "\n"))
-        #expect(MD.paragraph(blocks[1]) == "after")
-    }
-
     @Test func tableDelimiterRowsNeedPipesAndDashes() {
-        #expect(MarkdownLine.isDelimiterRow("|---|:-:|"))
-        #expect(MarkdownLine.isDelimiterRow("--- | ---"))
-        #expect(!MarkdownLine.isDelimiterRow("---"))
-        #expect(!MarkdownLine.isDelimiterRow("| a | --- |"))
-        #expect(!MarkdownLine.isDelimiterRow("| :: |"))
+        #expect(MarkdownTableRow.isDelimiterRow("|---|:-:|"))
+        #expect(MarkdownTableRow.isDelimiterRow("--- | ---"))
+        #expect(!MarkdownTableRow.isDelimiterRow("---"))
+        #expect(!MarkdownTableRow.isDelimiterRow("| a | --- |"))
+        #expect(!MarkdownTableRow.isDelimiterRow("| :: |"))
         #expect(MD.paragraph(MD.render("a | b\nc | d").first) == "a | b\nc | d")
-    }
-
-    @Test func wideTablesAreCapped() {
-        let header = (0..<20).map { "c\($0)" }.joined(separator: " | ")
-        let rule = (0..<20).map { _ in "-" }.joined(separator: " | ")
-        let row = String(repeating: "w", count: 100) + " | x"
-        let text = MD.code(MD.render("\(header)\n\(rule)\n\(row)").first)?.text ?? ""
-        let lines = text.split(separator: "\n")
-        #expect(lines[0].split(separator: " ", omittingEmptySubsequences: true).count == MarkdownRenderer.Limits.tableColumns)
-        #expect(lines[2].hasPrefix(String(repeating: "w", count: MarkdownRenderer.Limits.tableCell - 1) + "…"))
     }
 }
 

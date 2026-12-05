@@ -331,6 +331,29 @@ struct PerfDiagnosticsTests {
         diagnostics.set(on: false)
     }
 
+    /// LOOP2: a probe turned on without the log never makes a writer, and still reports.
+    @Test(.timeLimit(.minutes(15))) func aProbeWithoutTheLogMakesNoWriter() async {
+        let model = AppModel()
+        let seconds = Seconds()
+        var made = 0
+        var lines: [String] = []
+        var counted: [Int] = []
+        let diagnostics = PerfDiagnostics(
+            model: model, makeWriter: { made += 1; return { lines.append($0) } }, link: { "remote" },
+            sleep: { try await seconds.sleep($0) })
+        diagnostics.onSecond = { counted.append($0.scrollEvents) }
+        diagnostics.set(on: true, writesLog: false)
+        #expect(!diagnostics.writesLog)
+        model.probe?.noteScroll()
+        seconds.tick.yield()
+        #expect(await eventually { counted == [1] })
+        #expect(made == 0 && lines.isEmpty)
+        diagnostics.set(on: false)
+        diagnostics.set(on: true)
+        #expect(diagnostics.writesLog && made == 1)
+        diagnostics.set(on: false)
+    }
+
     @Test func aProjectPageIsNamedSo() {
         let model = AppModel()
         let diagnostics = PerfDiagnostics(model: model, makeWriter: { { _ in } }, link: { "local" })

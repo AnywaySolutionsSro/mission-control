@@ -53,6 +53,26 @@ struct RootLayoutTests {
             == CGRect(x: 0, y: 30, width: 400, height: 0))
     }
 
+    /// LOOP2: with a real banner showing (the connection's), the conversation is placed below
+    /// it, and the banners are drawn above the content (`.zIndex(1)`).
+    @Test(.timeLimit(.minutes(15)))
+    func aShowingBannerPushesTheConversationDown() async throws {
+        let client = try await ScrollFeelTests.client(remote: true, scale: 2)
+        func top() -> (y: CGFloat, height: CGFloat) {
+            let rect = client.scroll.convert(client.scroll.bounds, to: nil)
+            return (client.window.contentLayoutRect.maxY - rect.maxY, rect.height)
+        }
+        #expect(!client.model.showsConnectionBanner)
+        let before = top()
+        client.model.apply(.failed("Update Octopod on this Mac"))
+        #expect(client.model.showsConnectionBanner)
+        await IdleClientTests.settle(client.host)
+        let after = top()
+        #expect(after.y > before.y + 10, "placed below the banner: \(before) then \(after)")
+        #expect(after.height < before.height)
+        await client.stop()
+    }
+
     /// A filling view answers a size with itself, measures its content only for an ideal
     /// size, and gives the content all of its room.
     @Test func aFillingViewIsNeverMeasuredForItsRoom() {

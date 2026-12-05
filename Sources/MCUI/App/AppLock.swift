@@ -61,6 +61,9 @@ public struct LockPreferences: @unchecked Sendable {
 @MainActor
 public protocol DeviceAuthenticating {
     func authenticate(reason: String) async -> Bool
+    /// Touch ID (or another biometric) is there and enrolled. Only then does the lock screen
+    /// ask by itself; the prompt it starts is still `authenticate(reason:)`.
+    func canUseBiometrics() -> Bool
 }
 
 /// The part of `LAContext` the app uses; `LAContext` conforms with its own methods.
@@ -89,6 +92,11 @@ public struct LocalDeviceAuthenticator: DeviceAuthenticating {
         return await Self.evaluate(context, reason: reason)
     }
 
+    /// Asks a fresh context only whether the biometric policy could be evaluated: no prompt.
+    public func canUseBiometrics() -> Bool {
+        makeContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
     nonisolated static func evaluate(_ context: sending any LocalAuthContext, reason: String) async -> Bool {
         (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
@@ -108,6 +116,11 @@ public protocol ApprovalGate: AnyObject {
 /// in the app. Locked, the window and the menu bar show no session content, and nothing
 /// can be approved until the user authenticates. Separately, `approvalAuth` asks for
 /// authentication before an approval is sent: for dangerous requests, for all, or never.
+///
+/// The lock screen asks by itself (LOCK1): each lock but the user's own "Lock Octopod" arms
+/// one prompt, which the lock screen (`lockScreenShown`) or the app coming to the front
+/// (`appBecameActive`) starts, while the app is in front and Touch ID is there. A prompt that
+/// fails or is cancelled is not asked again until the user leaves the app and comes back.
 @MainActor
 @Observable
 public final class AppLock: ApprovalGate {
@@ -125,16 +138,29 @@ public final class AppLock: ApprovalGate {
     public private(set) var approvalAuth: ApprovalAuth
     /// True in the client role: on the Studio the lock and re-authentication do not apply.
     public private(set) var applies = false
+    /// Counts the times the lock engaged, so the lock screen asks again for a new lock even
+    /// while it is already up (`LockScreen`'s task is keyed on it).
+    public private(set) var lockCount = 0
 
     @ObservationIgnored private let preferences: LockPreferences
     @ObservationIgnored private let authenticator: any DeviceAuthenticating
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var lastActivity: Date
+    @ObservationIgnored private let isAppActive: @MainActor () -> Bool
+    /// The next lock screen or activation may prompt by itself.
+    @ObservationIgnored private var promptArmed = false
+    /// The app left the front while no prompt was up: the user went elsewhere.
+    @ObservationIgnored private var leftApp = false
 
-    public init(preferences: LockPreferences, authenticator: any DeviceAuthenticating, now: @escaping @MainActor () -> Date = { Date() }) {
+    /// `isAppActive` says whether the app is in front; the default (never) prompts nothing by itself.
+    public init(
+        preferences: LockPreferences, authenticator: any DeviceAuthenticating, now: @escaping @MainActor () -> Date = { Date() },
+        isAppActive: @escaping @MainActor () -> Bool = { false }
+    ) {
         self.preferences = preferences
         self.authenticator = authenticator
         self.now = now
+        self.isAppActive = isAppActive
         isEnabled = preferences.isEnabled
         idleMinutes = preferences.idleMinutes
         approvalAuth = preferences.approvalAuth
@@ -155,13 +181,63 @@ public final class AppLock: ApprovalGate {
         applies = false
         isLocked = false
         unlockFailed = false
+        promptArmed = false
     }
 
-    /// Locks now (sleep, wake, screen lock, idle, or the user's "Lock Now").
+    /// Locks now (launch, sleep, wake, screen lock, idle). The lock screen then asks for Touch
+    /// ID by itself, once.
     public func lock() {
+        engage(armsPrompt: true)
+    }
+
+    /// The user's own "Lock Octopod": locks as `lock()` does, but asks nothing until the user
+    /// clicks Unlock or comes back to the app after leaving it.
+    public func lockNow() {
+        guard canLockNow else { return }
+        engage(armsPrompt: false)
+        leftApp = false
+    }
+
+    /// "Lock Octopod" can be offered: the lock applies, is on, and is not engaged.
+    public var canLockNow: Bool {
+        applies && isEnabled && !isLocked
+    }
+
+    private func engage(armsPrompt: Bool) {
         guard applies, isEnabled else { return }
         isLocked = true
         unlockFailed = false
+        promptArmed = armsPrompt
+        lockCount += 1
+    }
+
+    // MARK: Asking by itself
+
+    /// The lock screen appeared, or the lock engaged again under it.
+    public func lockScreenShown() async {
+        await promptIfArmed()
+    }
+
+    /// The app left the front. While a prompt is up that is the prompt's own doing, not the
+    /// user leaving, and arms nothing.
+    public func appResignedActive() {
+        if !isAuthenticating { leftApp = true }
+    }
+
+    /// The app came to the front: after the user had left it, a locked app asks again.
+    public func appBecameActive() async {
+        if leftApp {
+            leftApp = false
+            promptArmed = isLocked
+        }
+        await promptIfArmed()
+    }
+
+    /// One prompt per arming, only while locked, in front, with Touch ID, and none up already.
+    private func promptIfArmed() async {
+        guard isLocked, promptArmed, !isAuthenticating, isAppActive(), authenticator.canUseBiometrics() else { return }
+        promptArmed = false
+        await unlock()
     }
 
     /// A key or click in the app: restarts the idle countdown.

@@ -27,6 +27,9 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
         case suggestions
         /// The MCP servers sheet: its keys are its view's own, read from these rows.
         case mcpServers
+        /// The full table view: its keys are its view's own (`TableViewerModel`), read from
+        /// these rows.
+        case tableViewer
     }
 
     public init(
@@ -57,7 +60,7 @@ public enum ShortcutCatalog {
     private static let tabKey = KeyEquivalent.tab.character
 
     public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant + grants + suggestions
-        + mcp
+        + mcp + tableView + appLock
 
     /// The MCP servers sheet (a project's page, Settings › Agents, a session's MCP panel).
     static let mcp: [Shortcut] = [
@@ -76,10 +79,39 @@ public enum ShortcutCatalog {
         Shortcut("mcp-close", .escape, "Back, or close", .cancel, .mcpServers),
     ]
 
+    /// The full table view (a table's Open in the conversation).
+    static let tableView: [Shortcut] = {
+        let shift = { (key: Character) in KeyInput(key: key, modifiers: .shift) }
+        let up = KeyEquivalent.upArrow.character, down = KeyEquivalent.downArrow.character
+        let left = KeyEquivalent.leftArrow.character, right = KeyEquivalent.rightArrow.character
+        return [
+            Shortcut("table-up", .up, "Move between cells", .movePrevious, .tableViewer),
+            Shortcut("table-down", .down, "Move between cells", .moveNext, .tableViewer),
+            Shortcut("table-left", .left, "Move between cells", .moveLeft, .tableViewer),
+            Shortcut("table-right", .right, "Move between cells", .moveRight, .tableViewer),
+            Shortcut("table-extend-up", shift(up), "Extend the selection", .extendUp, .tableViewer),
+            Shortcut("table-extend-down", shift(down), "Extend the selection", .extendDown, .tableViewer),
+            Shortcut("table-extend-left", shift(left), "Extend the selection", .extendLeft, .tableViewer),
+            Shortcut("table-extend-right", shift(right), "Extend the selection", .extendRight, .tableViewer),
+            Shortcut("table-select-all", command("a"), "Select every cell", .selectAllCells, .tableViewer),
+            Shortcut("table-copy", command("c"), "Copy the selection (TSV)", .copySelection, .tableViewer),
+            Shortcut("table-filter", command("f"), "Filter the rows", .focusSearch, .tableViewer),
+            Shortcut("table-sort", .return, "Sort by the column (again: descending, then off)", .sortColumn, .tableViewer),
+            Shortcut("table-close", .escape, "Close", .cancel, .tableViewer),
+        ]
+    }()
+
     /// Revoking every standing grant (assistant spec §8.4): one chord, from anywhere. Listed in
     /// the overlay only while the host has grants switched on (`active(for:session:grants:)`).
     static let grants: [Shortcut] = [
         Shortcut("revoke-grants", KeyInput(key: ".", modifiers: [.control, .command]), "Revoke all grants", .revokeAllGrants, .anywhere),
+    ]
+
+    /// Locking the app by hand, from anywhere. Listed in the overlay only while the laptop's
+    /// app lock is offered (`active(for:session:grants:appLock:)`). The same key as the menu's
+    /// Octopod › Lock Octopod.
+    static let appLock: [Shortcut] = [
+        Shortcut("lock-app", KeyInput(key: "l", modifiers: [.control, .command]), "Lock Octopod", .lockApp, .anywhere),
     ]
 
     static let anywhere: [Shortcut] = [
@@ -344,11 +376,14 @@ public enum ShortcutCatalog {
     }
 
     /// Every shortcut that works with focus on `focus`, in the table's order. The session's
-    /// own (`session`, `composer`) only with a session on screen; revoking grants only with `grants`.
-    public static func active(for focus: FocusTarget, session: SessionInfo?, grants: Bool = false) -> [Shortcut] {
+    /// own (`session`, `composer`) only with a session on screen; revoking grants only with
+    /// `grants`; locking the app only with `appLock`.
+    public static func active(for focus: FocusTarget, session: SessionInfo?, grants: Bool = false, appLock: Bool = false) -> [Shortcut] {
         let scopes = scopes(for: focus, hasSession: session != nil)
         return all.filter { shortcut in
-            guard scopes.contains(shortcut.scope), grants || shortcut.intent != .revokeAllGrants else { return false }
+            guard scopes.contains(shortcut.scope), grants || shortcut.intent != .revokeAllGrants,
+                appLock || shortcut.intent != .lockApp
+            else { return false }
             switch (shortcut.scope, focus) {
             case (.transient, .transient(let transient)):
                 return works(shortcut, in: transient)
@@ -383,9 +418,10 @@ public enum AssistantKeys {
     /// What `input` asks for in `scope`; nil when it is not one of that scope's keys.
     public static func intent(for input: KeyInput, in scope: Shortcut.Scope) -> KeyIntent? {
         let key = input.canonical
-        // The brief sheet's Start and the MCP sheet's Show the command / Run are ⌘↩;
+        // The brief sheet's Start and the MCP sheet's Show the command / Run are ⌘↩, and the
+        // table view has ⌘A, ⌘C and ⌘F;
         // everywhere else ⌘ and ⌃ stay the window's.
-        guard scope == .briefSheet || scope == .mcpServers || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
+        guard scope == .briefSheet || scope == .mcpServers || scope == .tableViewer || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
         return ShortcutCatalog.intent(for: key, in: [scope])
     }
 

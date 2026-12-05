@@ -36,6 +36,7 @@ public struct KeyInput: Hashable, Sendable {
     public static let up = KeyInput(key: KeyEquivalent.upArrow.character, modifiers: [])
     public static let down = KeyInput(key: KeyEquivalent.downArrow.character, modifiers: [])
     public static let right = KeyInput(key: KeyEquivalent.rightArrow.character, modifiers: [])
+    public static let left = KeyInput(key: KeyEquivalent.leftArrow.character, modifiers: [])
     public static let end = KeyInput(key: KeyEquivalent.end.character, modifiers: [])
     public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
     public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
@@ -141,6 +142,8 @@ public enum KeyIntent: Hashable, Sendable {
     case toggleSupervisorDoctor
     /// Revokes every standing grant at once (`⌃⌘.`), in every area.
     case revokeAllGrants
+    /// Locks the app now (`⌃⌘L`), while the laptop's app lock is offered (`AppModel.canLockApp`).
+    case lockApp
     /// The next or previous session in the sidebar's order (⌃⇥ / ⌃⇧⇥), and the nth (⌥⌘1…9,
     /// counted from 0).
     case nextSession, previousSession, session(Int)
@@ -196,6 +199,10 @@ public enum KeyIntent: Hashable, Sendable {
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
     /// list again, `a` shows the other agent's, `u` flips the server's **Use in Octopod**.
     case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent, toggleMcpUse
+    /// The full table view: ← / → move between cells (↑ / ↓ are `movePrevious` / `moveNext`),
+    /// ⇧ with an arrow extends the selection, ⌘A selects every cell, ⌘C copies the selection,
+    /// Return sorts by the selected cell's column.
+    case moveLeft, moveRight, extendUp, extendDown, extendLeft, extendRight, selectAllCells, copySelection, sortColumn
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -213,7 +220,7 @@ public enum KeyIntent: Hashable, Sendable {
     public static let userActions: [KeyIntent] = [
         .moveNext, .movePrevious, .reply, .openLiveView, .newSession, .focusSearch, .cancel, .confirm,
         .focusComposer, .focusConversation, .pagePrevious, .pageNext, .toggleTerminal, .interrupt, .endSession, .openProject, .toggleSupervisor,
-        .toggleSupervisorDoctor, .revokeAllGrants,
+        .toggleSupervisorDoctor, .revokeAllGrants, .lockApp,
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
         .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
@@ -223,6 +230,7 @@ public enum KeyIntent: Hashable, Sendable {
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
         .toggleGoalsColumn, .toggleFeedColumn,
         .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent, .toggleMcpUse,
+        .moveLeft, .moveRight, .extendUp, .extendDown, .extendLeft, .extendRight, .selectAllCells, .copySelection, .sortColumn,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

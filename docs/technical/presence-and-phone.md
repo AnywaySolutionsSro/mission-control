@@ -207,4 +207,22 @@ Everything else gets Deny alone: a plan, a form, a request with notes, a request
 - `LockPreferences` are in `UserDefaults`: whether the lock is on, the idle time (default 15 minutes; choices 1, 5, 15, 30, 60) and `ApprovalAuth`, which says when approving asks for authentication again.
 - The lock keeps someone at an unattended laptop out of the app. It is a preference, not a secret. What limits a stolen key is the Studio's `authorized_keys` line and the presence proof.
 
+### Asking by itself
+
+The lock screen starts the unlock prompt without a click (LOCK1). The prompt is the same `unlock()` the **Unlock** button calls: same reason ("unlock Octopod"), same policy, and `isLocked` changes only when it succeeds. Nothing about the result is kept.
+
+- **Arming.** `lock()` (launch, sleep, wake, screen lock, idle) arms one prompt and bumps `lockCount`. `lockNow()`, the user's own lock, arms none.
+- **Starting.** `LockScreen` (`Sources/MCUI/Views/LockScreen.swift`) runs `.task(id: lock.lockCount) { await lock.lockScreenShown() }`, so a new lock asks again even while the screen is already up. `AppShell.observeActivation(of:on:)` forwards `NSApplication.didResignActiveNotification` to `appResignedActive()` and `didBecomeActiveNotification` to `appBecameActive()`, on `AppEnvironment.appEvents`.
+- **Guards.** `promptIfArmed()` prompts only while locked, armed, with no prompt up (`isAuthenticating`), with the app in front (`isAppActive`, from `AppEnvironment.isAppActive`; the default is never) and with `DeviceAuthenticating.canUseBiometrics()` true. `LocalDeviceAuthenticator` answers that with `canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)` on a fresh context; it prompts nothing. A prompt disarms before it starts, so the lock screen and an activation arriving together ask once.
+- **No loop.** A failed or cancelled prompt is not re-armed. `appBecameActive()` re-arms only after `appResignedActive()` saw the app leave the front while no prompt was up: the system's own Touch ID sheet taking the app out of the front does not count.
+
+### Locking by hand
+
+`AppModel.lockApp()` (`Sources/MCUI/Model/AppModel+AppLock.swift`) calls `AppLock.lockNow()` while `AppModel.canLockApp` (`AppLock.canLockNow`: applies, on, not locked). `AppShell` sets `AppModel.appLock` in the client role and clears it when the role stops. Four ways reach it:
+
+- `ShortcutCatalog.appLock`: ⌃⌘L, intent `KeyIntent.lockApp`, scope `anywhere`. `AppModel.handle(_:)` checks it first, as it does the grants chord, so it works while a field has the keyboard. `ShortcutCatalog.active(for:session:grants:appLock:)` lists it only with `appLock: canLockApp`.
+- The menu's **Octopod › Lock Octopod** (`AppCommands`, `CommandActions.lockNow`).
+- The palette row `AppLockPaletteRow` (section "App", action `PaletteRow.Action.lockApp`), added by `paletteWithPlaces` while `canLockApp` and listed once the user types.
+- `SidebarLockButton` (`Sources/MCUI/Views/SidebarLockButton.swift`) above the pin, in the full sidebar and the rail, shown only while `canLockApp`. With the lock off it is hidden, not replaced by a "turn on" offer.
+
 The manual describes these settings: [../manual/README.md](../manual/README.md).

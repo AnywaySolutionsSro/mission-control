@@ -119,5 +119,10 @@ struct ShellBenchmarkAppTests {
         shell.settings.performanceDiagnostics = true
         app.runDiagnostics(false, onSecond: nil)
         #expect(shell.diagnostics.isOn, "back to the setting, which is on")
+        #expect(shell.diagnostics.writesLog, "the owner's setting writes the log")
+        app.runDiagnostics(true) { _ in }
+        #expect(shell.diagnostics.isOn && !shell.diagnostics.writesLog, "a run's probe never writes the log, even with the setting on")
+        app.runDiagnostics(false, onSecond: nil)
+        #expect(shell.diagnostics.writesLog)
     }
 }

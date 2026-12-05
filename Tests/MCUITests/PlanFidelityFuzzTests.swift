@@ -74,6 +74,7 @@ enum Oracle {
                 }
             case .code(let language, let text): out += (language ?? "text") + "\n" + text + "\n"
             case .rule: out += "\n"
+            case .table(let table): out += ([table.header] + table.rows).map { $0.map(\.plain).joined(separator: " ") + "\n" }.joined()
             }
         }
         return out

@@ -95,6 +95,7 @@ public struct PlanCardModel: Equatable, Sendable {
         case .bulletList(let items): .bulletList(items.map(inert))
         case .numberedList(let start, let items): .numberedList(start: start, items.map(inert))
         case .quote(let text): .quote(inert(text))
+        case .table(let table): .table(table.mapText(inert))
         case .code, .rule: block
         }
     }

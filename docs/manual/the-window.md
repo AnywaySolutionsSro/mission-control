@@ -23,6 +23,8 @@ The sidebar collapses to a narrow rail. Hover it to peek at it, or keep it open 
 
 The theme switch in the sidebar picks **System**, **Dark** or **Light**.
 
+On the laptop, while the app lock is on, **Lock Octopod** sits above **Keep sidebar open** (a lock icon in the rail). It locks the app at once; see [The app lock](first-run-and-roles.md#the-app-lock-laptop).
+
 ![The sidebar](../../Tests/MCUITests/__Snapshots__/SidebarSessionsViewTests/expandedWithTheCurrentProjectOpen.sidebar-current-project-light.png)
 
 ## Search

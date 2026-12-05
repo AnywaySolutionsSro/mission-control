@@ -64,6 +64,8 @@ public struct RootView: View {
                     LingeringBanner(model: model)
                     QueuedActionsView(model: model)
                 }
+                // Drawn above the content, whatever the layout's order.
+                .zIndex(1)
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay { reviewPane }
@@ -72,7 +74,7 @@ public struct RootView: View {
                     // Over the content, never in its layout: a drop moves nothing (spec §7a row 3).
                     .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
             }
-                .environment(\.conversationWidthChange, slot.widthChange(narrowingBy: Self.slotTravel))
+            .environment(\.conversationWidthChange, slot.widthChange(narrowingBy: Self.slotTravel))
         }
         .overlay(alignment: .leading) {
             Sidebar(model: model, hostLabel: hostLabel, layout: sidebar, settings: settings)
@@ -91,6 +93,8 @@ public struct RootView: View {
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
         .modifier(McpSheets(model: model))
+        // A table's Open, from any conversation, plan or page under the root.
+        .modifier(TableViewerHost())
         .overlay { signIn }
         .overlay { GrantSheetHost(model: model) }
         // The shortcut overlay (`?`, ⌘/), over everything.
