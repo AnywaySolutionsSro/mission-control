@@ -141,6 +141,16 @@ public enum PresenceStatement: Equatable, Sendable {
     /// (`ClientMessage.setMcpServersOff`): it changes what every session of the agent loads.
     /// `namesHash` binds the exact names (`mcpUse(agent:names:off:)`).
     case mcpUse(agent: AgentKind, off: Bool, namesHash: String)
+    /// Sending text `textHash` (`message(sessionId:text:)`) to session `sessionId` from a laptop:
+    /// text with an `@` mention outside the session's checkout or of a secret, or a slash
+    /// command that writes the agent's configuration (`TextPresence`, SEC2). A proof for one
+    /// text or session never fits another.
+    case message(sessionId: String, textHash: String)
+    /// Starting a session in `projectPath` in `mode` (nil: the default) with a prompt that
+    /// needs a proof as a message would (`startPrompt(projectPath:mode:agent:prompt:)`). It
+    /// covers the mode and the agent too: a proof for one prompt, folder, mode or agent never
+    /// fits another.
+    case startPrompt(projectPath: String, mode: PermissionMode?, agent: AgentKind, promptHash: String)
 
     static let version = "mc-presence-1"
 
@@ -232,6 +242,9 @@ public enum PresenceStatement: Equatable, Sendable {
         case .mcpChange(let token, let commandHash): ["mcp-change", token.uuidString.lowercased(), commandHash]
         case .trustFolder(let agent, let path): ["folder-trust", agent.rawValue, Self.hash(path)]
         case .mcpUse(let agent, let off, let namesHash): ["mcp-use", agent.rawValue, off ? "off" : "on", namesHash]
+        case .message(let sessionId, let textHash): ["message", Self.hash(sessionId), textHash]
+        case .startPrompt(let projectPath, let mode, let agent, let promptHash):
+            ["start-prompt", mode?.rawValue ?? "default", agent.rawValue, Self.hash(projectPath), promptHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
@@ -253,6 +266,19 @@ public enum PresenceStatement: Equatable, Sendable {
     /// The statement for giving note `id` the text `text`.
     public static func editNote(id: UUID, text: String) -> PresenceStatement {
         .editNote(id: id, textHash: hash(text))
+    }
+
+    /// The statement for sending `text`, exactly as the client sends it, to `sessionId`.
+    public static func message(sessionId: String, text: String) -> PresenceStatement {
+        .message(sessionId: sessionId, textHash: hash(text))
+    }
+
+    /// The statement for starting a session in `projectPath` in `mode` with `prompt`, exactly
+    /// as the client sends it, for `agent`.
+    public static func startPrompt(
+        projectPath: String, mode: PermissionMode?, agent: AgentKind = .claude, prompt: String
+    ) -> PresenceStatement {
+        .startPrompt(projectPath: projectPath, mode: mode, agent: agent, promptHash: hash(prompt))
     }
 
     /// The statement for a config change whose files will have `newHashes` (each file's

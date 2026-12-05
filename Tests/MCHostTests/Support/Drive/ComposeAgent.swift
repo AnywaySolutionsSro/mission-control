@@ -33,6 +33,10 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     var greeting: [AgentEvent] = []
     var receipt = SendReceipt.startedTurn
     var sendFailure: AgentFailure?
+    /// `start` throws this.
+    var startFailure: AgentFailure?
+    /// As a driver under a broker: a `notRunning` send may still have landed.
+    var durable = false
     var cancelFailure: AgentFailure?
     var interruptFailure: AgentFailure?
     /// `apply` throws this for any change of the listed kind ("mode", "model", "effort").
@@ -63,6 +67,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
 
     func start() async throws(AgentFailure) {
         state.withLock { $0.starts += 1 }
+        if let startFailure { throw startFailure }
         emit(.ready(AgentReady(conversationId: conversation ?? "", model: "opus", mode: mode, cliVersion: version, subscription: "max")))
         greeting.forEach(emit)
     }
@@ -114,6 +119,11 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     }
 
     func history() async throws(AgentFailure) -> [TimelineItem] { [] }
+
+    func mayHaveReached(after failure: AgentFailure) async -> Bool {
+        if case .timedOut = failure { return true }
+        return durable && failure == .notRunning
+    }
 
     func stop() async -> AgentExit {
         state.withLock { $0.stops += 1 }

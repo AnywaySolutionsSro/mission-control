@@ -53,6 +53,30 @@ import Testing
         }
     }
 
+    /// REV2: an export git ignores goes to the project before the worktree; one that cannot
+    /// keeps the worktree.
+    @Test func exportsLeaveTheWorktreeBeforeItGoes() async throws {
+        try await withFixture { f in
+            let logs = GitLog()
+            let service = f.service(log: logs.append)
+            let path = try await service.createWorktree(sessionId: Self.session, repoPath: f.repo, title: "x")
+            #expect(SessionExport.write("kept", name: "a.md", checkout: path) == .success(".octopod/exports/a.md"))
+            try FileManager.default.createDirectory(atPath: path + "/.octopod/exports/sub", withIntermediateDirectories: true)
+            await service.sessionEnded(Self.session)
+            let record = try #require(service.registry.record(for: Self.session))
+            // The plain file is already safe in the project; the folder keeps the worktree.
+            #expect(record.ended && FileManager.default.fileExists(atPath: path + "/.octopod/exports/sub"))
+            #expect(try String(contentsOfFile: f.repo + "/.octopod/exports/a.md", encoding: .utf8) == "kept")
+            #expect(logs.contains("its exports could not be moved to the project"))
+            #expect(await service.removeIfClean(record) == .failure(.refused(GitService.exportsRefusal)))
+            try FileManager.default.removeItem(atPath: path + "/.octopod/exports/sub")
+            #expect(await service.removeIfClean(record) == .success("Removed the worktree and its merged branch mc/3f2a9c1b-x."))
+            #expect(!FileManager.default.fileExists(atPath: path))
+            #expect(try String(contentsOfFile: f.repo + "/.octopod/exports/a.md", encoding: .utf8) == "kept")
+            #expect(try f.git(["status", "--porcelain"]) == "")
+        }
+    }
+
     @Test func aDirtyWorktreeIsKeptUntilTheUserRemovesIt() async throws {
         try await withFixture { f in
             let service = f.service()

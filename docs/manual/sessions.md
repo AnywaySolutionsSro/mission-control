@@ -118,7 +118,7 @@ Its parts fold away with their headers:
 - **Artifacts:** the session's files, with **Preview** and **Download** (**Show in Finder** on the Studio). **All artifacts…** opens the Artifacts sheet.
 - **Ports:** the dev servers the session listens on, with **Open** and **Stop**.
 - **Context and usage:** how full the context is, the session's cost estimate (list price, not a bill), the agent's subscription meters, and the **Context** and **Usage and limits** panels.
-- **MCP servers:** each server's state, with **Sign in** on one that needs it, and the MCP servers panel.
+- **MCP servers:** each server's state, with **Sign in** on one that needs it, and the MCP servers panel. **Sign in** opens the MCP servers panel and starts the sign-in there, so you see its page. A server that is **Off in Octopod** has no **Sign in** and doesn't count in "need sign-in".
 
 ![The inspector beside the conversation](../../Tests/MCUITests/__Snapshots__/SessionInspectorTests/theSessionAtEachWidth-window.session-1700-light.png)
 

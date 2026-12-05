@@ -72,7 +72,6 @@ struct McpChangeConfirmView: View {
                 Button(action: mcp.cancel) { PillLabel(title: "Cancel", symbol: nil, key: "esc") }
                     .buttonStyle(PillStyle(kind: .quiet))
                     .keyboardShortcut(.cancelAction)
-                    .disabled(isRunning)
                 Button(action: mcp.confirm) {
                     PillLabel(title: "Run", symbol: "checkmark", key: AssistantKeys.hint(for: .confirm, in: .mcpServers))
                 }

@@ -91,7 +91,11 @@ commands can't be shown in full, the confirmation says so and **Run** stays off.
 - **Run** (⌘↩) runs it. From the laptop it asks for Touch ID first, for exactly these
   commands. If you cancel Touch ID, nothing runs and the confirmation stays.
 - **Cancel** (Escape) goes back, and the Studio forgets the preview. Closing the sheet does
-  the same.
+  the same. Cancel works while the change runs too.
+- If the link to the Studio drops while a change runs, or you press Cancel then, the sheet
+  goes back to the list and says "The Studio didn’t answer. The change may or may not have
+  been made: press Refresh to read the list again." Press **Refresh** to see where things
+  stand.
 - A confirmation works once, within five minutes. After that: "That preview has expired.
   Preview the change again."
 

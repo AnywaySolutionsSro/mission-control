@@ -1,4 +1,5 @@
 import Foundation
+import MCCore
 import MCProtocol
 
 /// Spec §9.1 as data: what Octopod does with each of Claude Code's built-in commands.
@@ -42,7 +43,7 @@ enum ClaudeParity {
     /// Passthrough commands that write the user's or the project's agent configuration
     /// (settings, output styles, agent files, the fast-mode default). They are sent when the
     /// user types them (ruling R13); the palette marks the row.
-    static let changesUserConfig: Set<String> = ["config", "output-style", "autocompact", "advisor", "import", "agents", "fast"]
+    static let changesUserConfig = TextPresence.claudeConfigCommands
 
     /// True when `command` needs a presence proof from a laptop: it changes what the agent
     /// may do, which files it holds or what the user's configuration says, or it starts

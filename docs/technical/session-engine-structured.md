@@ -699,7 +699,12 @@ have no answer yet. Ids are `octopod_<n>`.
 - For `send`, `timedOut("write")` means "may not have been sent", not "failed": the id
   stays one of the session's messages, so if the line did land, what the process says of it
   is still shown. A caller must not send the same text again by itself. A message whose
-  write failed any other way is not counted as sent.
+  write failed any other way is not counted as sent. Under a broker, a `notRunning` write
+  (the link or the process went away, as when the app quits mid-send) may also have been
+  journaled, and counts the same way. The engine asks the driver through
+  `AgentSession.mayHaveReached(after:)` (`ClaudeSession+Durable.swift`,
+  `CodexSession+Durable.swift`, which answer with `mayHaveLanded`); a driver without a
+  broker says only a time-out may have landed (the protocol's default).
 - The injected clock must move. With a clock that stands still no request expires; writes
   and `stop()` are still bounded, in real time. `AgentRuntime.clock` says the same.
 
@@ -1884,7 +1889,8 @@ The client messages of a structured session reach its driver through these files
 | `HostEngine+Modes.swift` | `setSessionMode`, `modeStatement` |
 | `HostEngine+Catalog.swift` | `catalogArrived`, `mcpArrived`, `HostEngine.checked`, `catalogGreeting` |
 | `HostEngine+Usage.swift` | `limitsArrived`, `subscriptionUsage`, `codexLimits()` |
-| `SessionExport.swift` | The conversation as Markdown, written inside the checkout |
+| `SessionExport.swift` | The conversation as Markdown, written in the project's own checkout |
+| `SessionExport+Rescue.swift` | Moves exports left in a worktree to the project before the worktree is removed |
 
 `HostEngine+Messages.swift` dispatches them. The terminal engine's `sendNow` is answered "not available".
 
@@ -1896,7 +1902,7 @@ The client messages of a structured session reach its driver through these files
 4. A `clientId` the engine already tracks is a repeat (a client resending after its link dropped, spec §7a row 3). It is never sent again, whatever became of the session since (`RecentInputs.repeatAnswer`):
    - a known state is answered with that `inputState`;
    - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeaters`); a repeat without a connection waits for that answer (`ComposeState.repeatWaiters`), or until its caller's task is cancelled: it is then let go at once with no answer (`awaitFirstAnswer`, `releaseRepeatWaiter`), so a caller that gives up never waits on a send that cannot return. Every connection (`ControlServer.serve`) passes its outbox, so only in-process callers take this path;
-   - a send whose write timed out answers `mayNotHaveBeenSent` again;
+   - a send that may have landed (step "A failed send") answers `mayNotHaveBeenSent` again;
    - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
    A repeat from a connection binds that connection to the message (`RecentInputs.bind`): closed outboxes (`ClientOutbox.isClosed`) are let go, open ones stay bound, at most 4. The agent's later word goes to each.
 5. Then the session: a store failure, an unknown session, a session open in a terminal ("this conversation is open in a terminal"), or a session a terminal from before the update may hold (`conflictRefusal`) refuses it, and nothing is sent.
@@ -1905,7 +1911,8 @@ The client messages of a structured session reach its driver through these files
 
 A failed send:
 
-- `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id says the same, unless the agent has reported the message since; a repeat while the first send is still under way gets that send's answer (step 4).
+- A failure of `AgentSession.send` that may still have landed (any `timedOut`, or what the driver's `mayHaveReached(after:)` says, such as a `notRunning` under a broker) answers the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend (`sendFailed`). Its row in `sent_inputs` stays without a state. A repeat of the id says the same, unless the agent has reported the message since; a repeat while the first send is still under way gets that send's answer (step 4). The error carries the code `outcomeUnknown` (`HostErrors.swift`).
+- A failure of `ensureRunning` never reached an agent: it is `dropped`.
 - Any other failure answers `inputState(.dropped)` and an error. A driver's refusal "Use the command palette for /x" (a typed palette-only command) is passed on as that hint (`paletteHint`); every other failure says `AgentFailure.message`.
 
 Every refusal of a message with a `clientId` before it reached an agent (steps 1–3 and 5) is answered `inputState(.dropped)` first, then the error, so the client's chip never waits for a word that will not come. The session id is echoed back only when it is 1–128 bytes; otherwise the error goes alone. A refused message is not tracked: the same id may be sent again. A message without a `clientId` (an older client) gets no `inputState`.
@@ -1915,9 +1922,9 @@ Every refusal of a message with a `clientId` before it reached an agent (steps 1
 **Across a restart of the host** (Z3 M-2). `RecentInputs` is memory only, so each message with a `clientId` is also kept in the store's `sent_inputs` (`Store+Inputs.swift`, at most 4 096, the newest):
 
 - before it goes to the agent, with no state (`keepSent` in `deliver`): a host that dies before it hears back cannot tell whether it landed;
-- then with what became of it: the answer's state, `dropped` when the agent refused it, and each later `AgentEvent.inputState` (`inputStateArrived`). A timed-out write stays without a state.
+- then with what became of it: the answer's state, `dropped` when the agent refused it, and each later `AgentEvent.inputState` (`inputStateArrived`). A send that may have landed stays without a state.
 
-At the start, before anything of the run is sent, every row without a state reads as `dropped` (`settleSentInputs`, `Store.settleUnknownInputs`): no send can be under way then, and the user decides. A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
+A row without a state stays so across restarts: the last run may have died after the broker took the line, so the message may be in the conversation. After a restart, a session that re-attaches settles such rows against its journal replay (`settleReplayed`, called from `HostEngine+DriveEvents.swift` for an `inputState` the replay gate holds back): a replayed `inputState(.delivered)` for a row of that session that has no state, or is `queued`, and that this run does not track, stores `delivered`. Clients are told nothing then. Any other replayed state settles nothing, and a row the replay does not settle stays without a state. A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
 
 ### Input states, taking back and interrupting
 
@@ -1931,7 +1938,7 @@ At the start, before anything of the run is sent, every row without a state read
 - **Presence first.** `presenceStatement` (`HostEngine+Presence.swift`) asks the driver's own table, `ClaudeParity.needsPresence` or `CodexParity.needsPresence` (`HostEngine.commandNeedsPresence`), before anything runs. A laptop then needs a proof of `PresenceStatement.command(sessionId:command:)`, bound to the whole command. `CommandEngineTests.presenceIsCheckedBeforeEveryCommandRuns` fails if the check is removed.
 - **The asking client only.** The output is the reply: `commandOutput(sessionId:command:output:requestId:)`, with the request's own `requestId`. No other client sees it.
 - **The host's own commands:**
-  - `export`: the first export also writes `.octopod/.gitignore` with `*` (an existing one is kept). `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The checkout is the session's worktree when it has one (`checkoutRoot`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
+  - `export`: the first export also writes `.octopod/.gitignore` with `*` (an existing one is kept). `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<project>/.octopod/exports/<UTC date>-<first 8 of the id>.md` (`SessionExport.exportsFolder`), making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The folder is always the session's `projectPath`, never its worktree: `git worktree remove` deletes ignored files, so an export there would go when the session ends. Files left in a worktree's `.octopod/exports` (by an earlier build, or an agent) are moved to the project before the worktree is removed (`SessionExport.rescue`, see [Git and review](git-and-review.md)). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md in the project folder")`.
   - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`, not in or under the home's `.claude`, `.codex`, `.ssh` or `Library` (`privateHomeFolders`), Octopod's data folder or its upload folder, and not in another user's home (`isOtherUsersHome`). Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
   - `fork` (Codex): off for now (ruling, until Z1 confirms a forked thread can be unloaded from the process that made it): answered "Fork is not available for Codex yet." (`codexForkUnavailable`, code `unavailable`). The code stays behind `ComposeState.codexForkEnabled`: when on, the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
 - Every other command is `AgentSession.perform` on the session's agent, started first when it has none.

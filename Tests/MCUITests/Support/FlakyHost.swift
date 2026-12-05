@@ -169,7 +169,7 @@ final class FlakyHost {
             }
         case .unwatchTimeline:
             watching = nil
-        case .sendText(let sessionId, let text, let clientId, _, _):
+        case .sendText(let sessionId, let text, let clientId, _, _, _):
             guard let clientId else { return }
             if taken.insert(clientId).inserted {
                 agentUserLines.append(text)

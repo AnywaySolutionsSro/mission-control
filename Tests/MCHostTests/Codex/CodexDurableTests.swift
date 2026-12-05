@@ -219,6 +219,9 @@ struct CodexDurableTests {
         #expect(await session.mayHaveLanded(.notRunning))
         #expect(await session.mayHaveLanded(.timedOut("write")))
         #expect(!(await session.mayHaveLanded(.refused("disk full"))))
+        // The engine asks through the protocol (REV1 I1).
+        let erased: any AgentSession = session
+        #expect(await erased.mayHaveReached(after: .notRunning))
         // The line did land: the turn that begins is still the user's.
         transport.live.feed(CodexLines.turnStart("turn-1"))
         transport.live.feed(CodexLines.turnEnd())

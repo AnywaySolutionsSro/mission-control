@@ -318,7 +318,7 @@ struct StructuredWireTests {
     @Test func aMentionOfAnUnknownKindIsDroppedAndTheMessageKept() throws {
         #expect(try decode(Mention.Kind.self, "\"hologram\"") == .unknown)
         let line = #"{"sendText":{"sessionId":"s","text":"hi","mentions":[{"kind":"hologram","name":"x"},{"kind":"file","name":"a","path":"a"}]}}"#
-        guard case .sendText("s", "hi", nil, let mentions?, nil) = try decode(ClientMessage.self, line) else {
+        guard case .sendText("s", "hi", nil, let mentions?, nil, nil) = try decode(ClientMessage.self, line) else {
             Issue.record("not a sendText"); return
         }
         #expect(mentions.count == 2)

@@ -10,7 +10,9 @@ extension Store {
     static let maxSentInputs = RecentInputs.maxTracked
 
     /// 22: one row per message handed to an agent: its session, and what became of it as far
-    /// as the host knew (NULL: the send was under way, or its write timed out).
+    /// as the host knew (NULL: the send was under way, or it may have landed: its write timed
+    /// out, or its broker link went away). A NULL row stays NULL across restarts, unless the
+    /// agent's journal replay shows the message delivered (`HostEngine.settleReplayed`).
     static let inputsMigration = [
         """
         CREATE TABLE IF NOT EXISTS sent_inputs (
@@ -44,18 +46,6 @@ extension Store {
                         (SELECT client_id FROM sent_inputs ORDER BY sent_at DESC, rowid DESC LIMIT ?)
                     """, [.int(Int64(Self.maxSentInputs))])
             }
-        }
-    }
-
-    /// At the host's start, when no send of this run can be under way: every message whose
-    /// outcome was never known (the last run died during its send, or its write timed out)
-    /// reads as `dropped`. A repeat of its id is then answered `dropped`, and the user's
-    /// "Send again" goes under a new id. Returns how many were settled.
-    @discardableResult
-    func settleUnknownInputs() throws -> Int {
-        try queue.sync {
-            try database.execute("UPDATE sent_inputs SET state = ? WHERE state IS NULL", [.text(InputState.dropped.rawValue)])
-            return try database.query("SELECT changes()") { Int($0.int(0)) }.reduce(0, +)
         }
     }
 

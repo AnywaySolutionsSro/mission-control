@@ -122,7 +122,7 @@ extension ClientMessage {
 
     /// The text of a `sendText`.
     var sentText: String? {
-        if case .sendText(_, let text, _, _, _) = self { return text }
+        if case .sendText(_, let text, _, _, _, _) = self { return text }
         return nil
     }
 }

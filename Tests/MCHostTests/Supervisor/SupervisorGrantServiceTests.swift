@@ -362,6 +362,18 @@ import Testing
         #expect(await engine.grantedSessionRefusal(session.id, working: true) == nil)
         #expect(await engine.grantedSessionRefusal(session.id, working: false) == [.error(HostEngine.grantSessionState)])
         try harness.store.upsert(live.with(status: .idle, lastActivity: harness.clock.now))
+        // Widened since the grant was made (accept edits, bypass): no message or compact, read at
+        // use time; an interrupt only stops it and still goes (SEC2, review I5).
+        let idle = live.with(status: .idle, lastActivity: harness.clock.now)
+        for mode in [PermissionMode.acceptEdits, .bypass] {
+            try harness.store.upsert(idle.with(permissionMode: mode))
+            #expect(await engine.grantedSessionRefusal(session.id, working: false) == [.error(HostEngine.grantWideMode(mode))])
+        }
+        try harness.store.upsert(live.with(status: .working, lastActivity: harness.clock.now).with(permissionMode: .bypass))
+        #expect(await engine.grantedSessionRefusal(session.id, working: true) == nil)
+        try harness.store.upsert(idle.with(permissionMode: .plan))
+        #expect(await engine.grantedSessionRefusal(session.id, working: false) == nil)
+        try harness.store.upsert(live.with(status: .idle, lastActivity: harness.clock.now))
         try harness.store.insert(DecisionRecord(
             id: UUID(), sessionId: session.id, requestId: "r-1", toolName: "Bash", headline: "h", detail: "ls", status: .pending,
             decidedBy: nil, reason: nil, createdAt: harness.clock.now, decidedAt: nil))

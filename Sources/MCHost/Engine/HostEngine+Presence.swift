@@ -15,10 +15,12 @@ extension HostEngine {
     /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
     /// undoing a doctor's config change, giving a standing grant, carrying out a proposed
     /// plan, note or note retirement (bound to the stored action), running a previewed MCP
-    /// server change (bound to its commands), turning MCP servers off in Octopod or back on
-    /// (bound to the names), asking Codex to trust a folder (bound to the
-    /// agent and the folder), attaching to a Studio terminal window (bound to the window), and
-    /// saving, editing, confirming or deleting a note (bound to the note and its text). A doctor's
+    /// server change (bound to its commands), a start whose prompt needs a proof as a laptop's
+    /// message would (`TextPresence`, bound to the prompt, the agent and the mode), turning MCP
+    /// servers off in Octopod or back on (bound to the names), asking Codex to trust a folder
+    /// (bound to the agent and the folder), attaching to a Studio terminal window (bound to the
+    /// window), and saving, editing, confirming or deleting a note (bound to the note and its
+    /// text). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -43,6 +45,12 @@ extension HostEngine {
             // A proposal's brief starts an agent the supervisor described: a laptop proves it
             // for that brief's stored content, whatever its mode.
             if let origin, origin.proposalId != nil { return (try briefStatement(origin), proof) }
+            // A prompt that names a file outside the folder or a secret, or runs a command that
+            // writes the agent's configuration: proven for the exact prompt, the agent and the
+            // mode (SEC2).
+            if let prompt, Self.textNeedsPresence(prompt, agent: agent ?? .claude, base: path, roots: [path]) {
+                return (.startPrompt(projectPath: path, mode: mode, agent: agent ?? .claude, prompt: prompt), proof)
+            }
             return Self.startStatement(path, mode, agent: agent ?? .claude, prompt: prompt, conversationId: nil, proof)
         case .resumeConversation(let path, let agent, let conversationId, let mode, _, _, let proof):
             return Self.startStatement(path, mode, agent: agent, prompt: nil, conversationId: conversationId, proof)
@@ -175,6 +183,7 @@ extension HostEngine {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
         }
         if case .giveGrant = message { return .error(SupervisorService.grantPresence) }
+        if case .startPrompt = statement { return .error(Self.textPresenceReason + " " + refusal.message) }
         return .error(refusal.message)
     }
 

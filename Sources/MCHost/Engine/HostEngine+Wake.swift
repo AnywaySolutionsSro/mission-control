@@ -27,7 +27,7 @@ extension HostEngine {
         guard let connection = client?.presence, connection != .local else { return nil }
         let sessionId: String
         switch message {
-        case .sendText(let id, _, _, _, _), .restartSession(let id): sessionId = id
+        case .sendText(let id, _, _, _, _, _), .restartSession(let id): sessionId = id
         case .runCommand(let id, _, _, _):
             // A command that needs a proof of its own carries it (`presenceRefusal`): it covers the wake.
             if case .command? = (try? presenceStatement(for: message))?.0 { return nil }

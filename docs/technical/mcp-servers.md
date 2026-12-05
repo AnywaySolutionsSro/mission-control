@@ -213,6 +213,13 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
   (`list`, `form`, `confirm`, `running`) and the last notice. Save and Remove only ask for
   a preview; `confirm()` sends the token through `AppModel.sendProven` (Touch ID from a
   laptop; a declined prompt goes back to the confirmation).
+- A running change whose result can't come back goes to the list with
+  `McpServersModel.unansweredNotice` ("The Studio didn’t answer. The change may or may not
+  have been made: press Refresh to read the list again."). That happens on a dropped link
+  (`AppModel.apply(_ state:)` calls `mcp.linkLost()`, which also stops every list loading),
+  on a `confirmMcpChange` that could not be written (`AppModel.sendFailed`), and on Cancel
+  or Escape while running: `cancel()` then sends `discardMcpChange`, so a Run still waiting
+  for Touch ID is refused by the host.
 - `McpServerDraft` is the form. An edit starts with the server's variables and headers by
   name, each `keeps` until the user types a value. Arguments read back from text
   (`argsFromText`) are flagged (`argsNeedCheck`): Show the command stays off until the user

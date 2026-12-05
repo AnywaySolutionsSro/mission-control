@@ -48,6 +48,8 @@ struct HostErrorTableTests {
         #expect(HostErrorCode(hostText: HostErrorText.unknownSession) == .unknownSession)
         #expect(HostErrorCode(hostText: HostErrorText.unknownProject) == .unknownProject)
         #expect(HostErrorCode(hostText: HostErrorText.storeFailure) == .storeFailure)
+        // REV1 I1: a message that may have landed is neither refused nor failed.
+        #expect(HostErrorCode(hostText: HostEngine.mayNotHaveBeenSent) == .outcomeUnknown)
         #expect(HostErrorCode(hostText: "\(HostErrorText.noLogo): /p") == .notFound)
     }
 

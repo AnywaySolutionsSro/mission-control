@@ -16,6 +16,9 @@ import MCProtocol
 /// A prompt or message that opens with `/` or holds an `@` mention is refused (`GrantText`).
 /// A message or a control asks the Supervisor last whether the grant may still act.
 ///
+/// A message or a compact is refused, too, for a session whose mode has since widened past
+/// `rules` (`acceptEdits`, `bypass`): the session's current mode is read at use time.
+///
 /// A session's message or control is refused unless the session is listed, structured, its
 /// agent runs, it is not paused, shows no trust question and waits on no approval or
 /// question. A grant never answers any of those: no request here is a decision.
@@ -34,7 +37,7 @@ extension HostEngine {
             return await startSession(NewSession(
                 projectPath: path, prompt: prompt, mode: mode, agent: .claude, model: model, effort: effort, isolation: isolation,
                 origin: origin, title: title, grant: grant))
-        case .sendText(let sessionId, let text, nil, nil, nil):
+        case .sendText(let sessionId, let text, nil, nil, nil, nil):
             if let refusal = GrantText.refusal(text) { return [.error(refusal)] }
             // Its own id, marked as the Supervisor's before it is sent, so the conversation shows
             // it as the Supervisor's, never as the user's (`TimelineItem.author`).
@@ -115,6 +118,15 @@ extension HostEngine {
               drive.paused[sessionId] == nil, session.status == (working ? .working : .idle),
               let pending = try? store.pendingDecisions(), !pending.contains(where: { $0.sessionId == sessionId })
         else { return [.error(Self.grantSessionState)] }
+        // A grant may start only `plan` or `rules` sessions, which ask before they act. One since
+        // widened (accept edits, bypass) would carry out a grant's message or compact without
+        // asking: refused, read at use time. An interrupt only stops it, and still goes (SEC2).
+        if !working, session.permissionMode.runNeedsPresence { return [.error(Self.grantWideMode(session.permissionMode))] }
         return nil
+    }
+
+    /// Why a grant's message or compact was refused for a session that no longer asks first.
+    static func grantWideMode(_ mode: PermissionMode) -> String {
+        "the session now runs in \(mode.rawValue) mode, which does not ask before acting: a grant may not message or compact it"
     }
 }

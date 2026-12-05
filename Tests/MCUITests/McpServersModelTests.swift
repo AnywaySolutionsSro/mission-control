@@ -122,8 +122,15 @@ struct McpServersModelTests {
         mcp.confirm()
         #expect(mcp.phase == .running(shown) && asked.first?.0 == .mcpChange(shown) && asked.first?.1 == McpServersModel.proofReason)
         #expect(finish?(nil) == .confirmMcpChange(token: shown.token, proof: nil))
+        // Cancel works while running: the token is discarded and the sheet says the change
+        // may have been made; a decline after that changes nothing.
         mcp.cancel()
-        #expect(mcp.phase == .running(shown))
+        #expect(mcp.phase == .list && sent.all.last == .discardMcpChange(token: shown.token))
+        #expect(mcp.notice == McpNotice(succeeded: false, text: McpServersModel.unansweredNotice))
+        decline?()
+        #expect(mcp.phase == .list)
+        mcp.apply(.mcpChangePreview(shown))
+        mcp.confirm()
         decline?()
         #expect(mcp.phase == .confirm(shown))
         // A decline that comes after the run moved on changes nothing.
@@ -157,6 +164,26 @@ struct McpServersModelTests {
         #expect(mcp.notice?.text.contains("\u{1B}") == false && mcp.notice?.text.hasPrefix("Use a name") == true)
         mcp.failed(RequestName.confirmMcpChange, "nothing running")
         #expect(mcp.phase == .list)
+    }
+
+    @Test func aDroppedLinkLeavesARunningChangeAndStopsTheLoading() {
+        let mcp = model()
+        mcp.linkLost()
+        #expect(mcp.phase == .list && mcp.notice == nil)
+        mcp.open(McpSheet(agent: .claude, projectPath: Self.project))
+        #expect(mcp.isLoading)
+        mcp.linkLost()
+        #expect(!mcp.isLoading && mcp.notice == nil)
+        let shown = Self.preview(.remove(name: "files", scope: .local))
+        mcp.apply(.mcpChangePreview(shown))
+        mcp.sendProven = { _, _, _, _ in }
+        mcp.confirm()
+        #expect(mcp.phase == .running(shown))
+        mcp.linkLost()
+        #expect(mcp.phase == .list && mcp.notice == McpNotice(succeeded: false, text: McpServersModel.unansweredNotice))
+        // Escape on the list closes the sheet.
+        mcp.cancel()
+        #expect(mcp.sheet == nil)
     }
 }
 

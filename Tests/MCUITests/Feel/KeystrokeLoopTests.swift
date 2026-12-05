@@ -57,7 +57,7 @@ struct KeystrokeLoopTests {
         let r = loop(.replyWhileWorking, h, chords: [.return], typing: ["also the README"])
         #expect(r.chords == 1)
         #expect(r.outbox.count == 1)
-        guard case .sendText(let session, let text, _, _, let queue) = r.outbox.last else {
+        guard case .sendText(let session, let text, _, _, let queue, _) = r.outbox.last else {
             Issue.record("no sendText")
             return
         }

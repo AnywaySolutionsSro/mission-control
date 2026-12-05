@@ -122,6 +122,8 @@ extension AppModel {
             projectPage?.restoreIdea(id)
         case .setMcpServersOff:
             mcpOff.refused()
+        case .confirmMcpChange:
+            mcp.linkLost()
         default:
             break
         }

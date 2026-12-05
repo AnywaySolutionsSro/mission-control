@@ -245,8 +245,6 @@ public actor HostEngine {
     public func start(after cause: RestartCause = .clean) async throws {
         // Nothing is resumed until the old terminals were listed once (`HostEngine+Lingering`).
         lingering.checked = false
-        // Before anything is sent in this run: what the last run never heard back on is dropped.
-        settleSentInputs()
         await tmux.relock()
         try await reattachSessions(after: cause)
         // After the brokers: the stored sessions' names are final, and so is what holds a

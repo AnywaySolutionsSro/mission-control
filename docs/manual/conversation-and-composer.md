@@ -54,6 +54,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 | Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
+| May not have been sent: check the conversation | The Studio could not tell whether the agent got it. | Look at the conversation first. **Send again** only if it isn't there. |
 
 ### Earlier prompts and drafts
 
@@ -64,7 +65,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
 - Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
-If writing to the agent took too long, the Studio says "The message may not have been sent. Check the conversation before sending it again." The message may still arrive: look before you send it again. Its chip offers **Send again**, which sends it as a new message. The same happens to a message the Studio was writing when Octopod on the Studio restarted.
+If writing to the agent took too long, or Octopod on the Studio quit, crashed or updated while it was writing the message, the Studio says "The message may not have been sent. Check the conversation before sending it again." The chip reads **May not have been sent: check the conversation**, never **Not delivered**. The message may still arrive: look before you send it again. Its chip offers **Send again**, which sends it as a new message. When the Studio comes back after a restart and finds the message in the agent's own record, it counts the message as delivered, and sending it again from the laptop types nothing twice.
 
 A message whose first word is a command only the palette runs (for example `/mcp`, `/permissions`, `/add-dir`, `/login`) is not sent as text. It is marked **Not delivered**, and a message says "Use the command palette for /mcp". Open the palette with ⌘K and run it there: some of these need Touch ID from the MacBook, and typed as text they would go around that.
 
@@ -143,6 +144,16 @@ What goes in is exactly what the row shows: `@path` for a file or folder, `@name
 
 A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 
+### Touch ID for some messages on a laptop
+
+On a laptop, a few messages ask for Touch ID before they are sent. The prompt shows the exact text you are sending. Without the confirmation the message is not sent, a toast says so, and its chip reads as not sent so you can send it again.
+
+- **A mention of a file outside the session's project**, typed by hand: a full path (`@/etc/hosts`), a path in your home folder (`@~/notes.txt`) or one that climbs out (`@../other/file`). The agent may read a mentioned file without asking you first.
+- **A mention of a file that may hold secrets**, even inside the project: for example `@.env`, anything in `.ssh`, `.aws` or `.git`, or a key file such as `id_ed25519` or `server.pem`.
+- **A command that changes the agent's settings**, typed as a message: `/config`, `/agents`, `/output-style`, `/import`, `/fast`, `/autocompact` and `/advisor` for Claude, and any command the palette marks as changing your configuration (for example Codex's `/init`).
+
+Mentions of files inside the project, agents and skills need nothing. A new session's first prompt follows the same rule, and its Touch ID also covers the session's mode. On the Studio itself, nothing asks. A laptop without an approval key can't send these messages; set up access again in **Settings › Security**.
+
 ## Commands: `/` and the command palette
 
 The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.
@@ -181,7 +192,7 @@ From the MacBook, a command that changes what the agent may do or load asks for 
 
 A command only the agent's own terminal can do answers "This needs the agent's own terminal: use Open in terminal."
 
-**Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". The first export also puts a `.gitignore` in `.octopod`, so exports are not committed. Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
+**Export** writes the conversation as a Markdown file in the project folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/… in the project folder". A session in a separate worktree exports to the project folder too, not to its worktree, so the export stays when the worktree is removed. The first export also puts a `.gitignore` in `.octopod`, so exports are not committed. Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
 
 **Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, another user's home folder, `/Volumes`, `/tmp`, the system's folders, your `.claude`, `.codex`, `.ssh` and `Library` folders, and Octopod's own data and upload folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
 

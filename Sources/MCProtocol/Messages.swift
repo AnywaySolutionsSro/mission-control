@@ -69,8 +69,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `clientId`: the client's id for this message, which `inputState` and `cancelInput`
     /// name. `mentions`: what the text names with `@`. `queue`: true holds it for the next
     /// turn instead of handing it to the running one.
+    /// `proof`: from a laptop, text that needs one (`TextPresence`) carries a proof of
+    /// `PresenceStatement.message(sessionId:text:)`; nil otherwise, and from older clients.
     case sendText(
-        sessionId: String, text: String, clientId: UUID? = nil, mentions: [Mention]? = nil, queue: Bool? = nil)
+        sessionId: String, text: String, clientId: UUID? = nil, mentions: [Mention]? = nil, queue: Bool? = nil,
+        proof: PresenceProof? = nil)
     /// The old engine's "Send now" (it typed into the session's terminal). No client sends it
     /// any more; the host still decodes it, so an older client gets a coded answer, and
     /// refuses it with `HostErrorCode.unavailable`.

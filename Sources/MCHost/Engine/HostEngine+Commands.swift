@@ -122,8 +122,8 @@ extension HostEngine {
 
     private func export(_ session: SessionInfo) async throws(CommandFailure) -> CommandOutput {
         guard let timeline else { throw .host(Self.exportFailed) }
-        // The folder the session works in: its worktree, when it has one.
-        let checkout = checkoutRoot(of: session).path
+        // The project's own checkout, never the session's worktree: that goes when it ends.
+        let checkout = session.projectPath
         let now = clock()
         let text = SessionExport.markdown(
             title: session.title ?? session.task ?? session.name, agent: session.agent,
@@ -132,7 +132,7 @@ extension HostEngine {
         switch await Task.detached(operation: { SessionExport.write(text, name: name, checkout: checkout) }).value {
         case .success(let path):
             log("host: exported the conversation of session \(session.id)")
-            return .text("Exported to " + path)
+            return .text("Exported to " + path + " in the project folder")
         case .failure(let failure):
             log("host: exporting session \(session.id) failed: \(failure)")
             throw .host(Self.exportFailed)

@@ -305,9 +305,13 @@ public final class AppLock: ApprovalGate {
         }
     }
 
-    /// Authenticates for one approval. Success while locked also unlocks.
+    /// Authenticates for one approval. Success while locked also unlocks. When the lock
+    /// engaged again while the prompt was up (as in `attemptUnlock`), the new lock stays and
+    /// the approval is not given.
     public func authorize(_ record: DecisionRecord) async -> Bool {
-        guard !isAuthenticating, await authenticate(Self.approveReason) else { return false }
+        guard !isAuthenticating else { return false }
+        let asked = lockCount
+        guard await authenticate(Self.approveReason), lockCount == asked else { return false }
         isLocked = false
         unlockFailed = false
         return true

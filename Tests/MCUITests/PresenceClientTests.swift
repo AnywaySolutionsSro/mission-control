@@ -33,10 +33,12 @@ final class FakePresenceSigner: PresenceSigning {
     var hasKey = true
     var declines = false
     private(set) var signed: [PresenceStatement] = []
+    private(set) var reasons: [String] = []
     let key = P256.Signing.PrivateKey()
 
     func sign(_ statement: PresenceStatement, reason: String) async -> PresenceProof? {
         signed.append(statement)
+        reasons.append(reason)
         guard !declines else { return nil }
         let at = Date(timeIntervalSince1970: 1_800_000_000)
         return PresenceProof(signedAt: at, signature: try! key.signature(for: statement.message(signedAt: at)).derRepresentation)

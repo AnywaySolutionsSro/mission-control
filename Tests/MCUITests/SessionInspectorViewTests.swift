@@ -113,7 +113,12 @@ struct SessionInspectorViewTests {
         let mcp = InspectorMcpSection(model: model, session: row, store: store)
         mcp.openPanel()
         #expect(model.panels.open?.panel == .mcp)
+        // Sign in with the panel closed opens it again and asks the agent for the page.
+        model.closePanel()
+        model.apply(hostFeatures: [.structuredSessions, .mcpServers])
         mcp.signIn("drive")
+        #expect(model.panels.open?.panel == .mcp)
+        #expect(sent.commands.contains(.mcpLogin(server: "drive")))
         InspectorLink(title: "Go", symbol: "star") {}.action()
     }
 

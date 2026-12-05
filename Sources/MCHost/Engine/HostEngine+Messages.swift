@@ -39,12 +39,13 @@ extension HostEngine {
                     model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin, title: title))
         case .renameSession(let sessionId, let title):
             return renameSession(sessionId, title: title)
-        case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
+        case .sendText(let sessionId, let text, let clientId, let mentions, let queue, let proof):
             // A paused session reads its agent no more: the message is refused, saying why.
             if let refusal = pauseRefusal(sessionId) { return refusal }
             // What a grant just sent, sent again from an older client's card: once is enough.
             if let refusal = grantedDuplicateRefusal(sessionId, text: text, client: client) { return refusal }
-            let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
+            let message = Outgoing(
+                sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue, proof: proof)
             return await sendText(message, client: client)
         case .sendNow, .answerTrustPrompt, .submitLoginCode:
             // The terminal engine's "send now", trust card and typed sign-in code. Still read

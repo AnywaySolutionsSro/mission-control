@@ -48,10 +48,10 @@ extension HostEngine {
         #expect(drivers.last?.calls.inputs.isEmpty ?? true)
     }
 
-    /// ZF3 review: at the next start no send can be under way, so a message the last run
-    /// never heard back on reads as dropped: its repeat is answered `dropped`, and the
-    /// user's "Send again" under a new id goes to the agent.
-    @Test func theStartSettlesWhatTheLastRunNeverHeardBack() async throws {
+    /// REV1 I1: a start no longer settles what the last run never heard back on. It may have
+    /// reached the agent, so its repeat is told it may not have been sent, never `dropped`
+    /// (which would offer a blind "Send again"), and the agent does not get it twice.
+    @Test func theStartLeavesWhatTheLastRunNeverHeardBackUnknown() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
         let id = try await h.start()
@@ -60,15 +60,87 @@ extension HostEngine {
         try h.store.recordSentInput(unknown, sessionId: id, state: nil, at: at)
         try h.store.recordSentInput(delivered, sessionId: id, state: .delivered, at: at)
         try await h.engine.start()
-        #expect(try h.store.sentInput(unknown)?.state == .dropped)
+        #expect(try h.store.sentInput(unknown) == Store.SentInput(sessionId: id, state: nil))
         #expect(try h.store.sentInput(delivered)?.state == .delivered)
-        #expect(try h.store.settleUnknownInputs() == 0)
-        #expect(await send(h, id, "x", clientId: unknown) == [
-            .inputState(sessionId: id, clientId: unknown, state: .dropped),
-        ])
+        #expect(await send(h, id, "x", clientId: unknown) == [.error(HostEngine.mayNotHaveBeenSent)])
         let fresh = UUID()
         #expect(await send(h, id, "x", clientId: fresh) == [.inputState(sessionId: id, clientId: fresh, state: .delivered)])
         #expect(drivers.last?.calls.inputs.map(\.text) == ["x"])
+    }
+
+    /// REV1 I1: under a broker, a send whose link went away (`notRunning`, as when the app
+    /// quits or updates mid-send) may have landed: it is answered "may not have been sent",
+    /// its row stays unknown through a restart, and the repeat says the same. Without a
+    /// broker the same failure is a plain `dropped`.
+    @Test func aDurableSendThatLostItsLinkStaysUnknownThroughARestart() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let agent = try #require(drivers.last)
+        agent.durable = true
+        agent.sendFailure = .notRunning
+        let c = UUID()
+        #expect(await send(h, id, "x", clientId: c) == [.error(HostEngine.mayNotHaveBeenSent)])
+        #expect(try h.store.sentInput(c) == Store.SentInput(sessionId: id, state: nil))
+        await h.engine.forgetTrackedInputsAsARestartDoes()
+        try await h.engine.start()
+        #expect(await send(h, id, "x", clientId: c) == [.error(HostEngine.mayNotHaveBeenSent)])
+        #expect(agent.calls.inputs.map(\.text) == ["x"])
+        agent.durable = false
+        let plain = UUID()
+        #expect(await send(h, id, "y", clientId: plain) == [
+            .inputState(sessionId: id, clientId: plain, state: .dropped), .error(AgentFailure.notRunning.message),
+        ])
+        #expect(try h.store.sentInput(plain)?.state == .dropped)
+    }
+
+    /// The engine asks the driver only about the send itself: a session that could not be
+    /// started took nothing, and is `dropped`.
+    @Test func aSessionThatCouldNotStartDropsTheMessage() async throws {
+        let failing = ComposeAgent()
+        failing.durable = true
+        failing.startFailure = .notRunning
+        let (h, drivers) = try await composeHarness([ComposeAgent(), failing])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        try #require(drivers.last).emit(.exited(crashExit))
+        #expect(await eventually { await h.engine.liveDriver(id) == nil })
+        let c = UUID()
+        let replies = await send(h, id, "x", clientId: c)
+        #expect(replies.first == .inputState(sessionId: id, clientId: c, state: .dropped))
+        #expect(try h.store.sentInput(c)?.state == .dropped)
+        #expect(failing.calls.starts == 1)
+        #expect(failing.calls.inputs.isEmpty)
+    }
+
+    /// Settling against a replay: only `delivered`, only for a row of that session that is
+    /// unknown or queued, and only for a message this run does not track.
+    @Test func aReplaySettlesOnlyWhatItCan() async throws {
+        let (h, _) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let (unknown, queued, dropped, other, missing) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        try h.store.recordSentInput(unknown, sessionId: id, state: nil, at: at)
+        try h.store.recordSentInput(queued, sessionId: id, state: .queued, at: at)
+        try h.store.recordSentInput(dropped, sessionId: id, state: .dropped, at: at)
+        try h.store.recordSentInput(other, sessionId: "other", state: nil, at: at)
+        await h.engine.settleReplayed(unknown, .queued, of: id)
+        #expect(try h.store.sentInput(unknown)?.state == nil)
+        for message in [unknown, queued, dropped, other, missing] {
+            await h.engine.settleReplayed(message, .delivered, of: id)
+        }
+        #expect(try h.store.sentInput(unknown)?.state == .delivered)
+        #expect(try h.store.sentInput(queued)?.state == .delivered)
+        #expect(try h.store.sentInput(dropped)?.state == .dropped)
+        #expect(try h.store.sentInput(other)?.state == nil)
+        #expect(try h.store.sentInput(missing) == nil)
+        // A message this run tracks is settled by its own send, not by a replay.
+        let tracked = UUID()
+        try h.store.recordSentInput(tracked, sessionId: id, state: nil, at: at)
+        await h.engine.trackMessage(tracked, sessionId: id)
+        await h.engine.settleReplayed(tracked, .delivered, of: id)
+        #expect(try h.store.sentInput(tracked)?.state == nil)
     }
 
     /// A dropped message stays dropped after a restart; a message the agent refused is
@@ -109,8 +181,11 @@ extension HostEngine {
         #expect(drivers.last?.calls.inputs.map(\.text) == ["x"])
         #expect(lines.contains("reading the messages sent before failed"))
         #expect(lines.contains("recording a message sent to session"))
-        await h.engine.settleSentInputs()
-        #expect(lines.contains("settling the messages of the last run failed"))
+        let reads = { lines.all.filter { $0.contains("reading the messages sent before failed") }.count }
+        let before = reads()
+        // A replay's word on a message this run does not track reads the store too.
+        await h.engine.settleReplayed(UUID(), .delivered, of: id)
+        #expect(reads() == before + 1)
     }
 
     @Test func theStoreKeepsTheNewestAndReadsAnUnknownStateAsUnknown() throws {

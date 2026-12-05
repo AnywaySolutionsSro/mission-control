@@ -7,8 +7,8 @@ import MCProtocol
 /// - A message reaches the agent only through its driver (`AgentSession.send`). A session
 ///   without a live agent gets one first: its own conversation is resumed (`ensureRunning`).
 /// - Every message with a `clientId` is answered with its `inputState`: one refused before it
-///   reached an agent is answered `dropped`, then with the error that says why. A write that
-///   timed out is the one exception (below).
+///   reached an agent is answered `dropped`, then with the error that says why. A send that
+///   may have landed is the one exception (below).
 /// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`, and after a
 ///   restart of the host the store's `sent_inputs`, `Store+Inputs`). The repeating
 ///   connection is bound to the message too: a send still under way answers it as well (a
@@ -16,8 +16,10 @@ import MCProtocol
 ///   so does the agent's later word.
 /// - What the agent later says about a message (`AgentEvent.inputState`) goes to the
 ///   open connections that sent or repeated it, and to no other.
-/// - A write that timed out may still have landed: it is answered "may not have been sent",
-///   never "dropped", so nothing invites a blind resend.
+/// - A write that timed out, or under a broker one whose link went away, may still have
+///   landed: it is answered "may not have been sent", never "dropped", so nothing invites a
+///   blind resend. Its stored row stays unknown across restarts until a journal replay shows
+///   the agent took it (`settleReplayed`).
 extension HostEngine {
     static let emptyMessageReason = "empty message"
     static let mayNotHaveBeenSent = "The message may not have been sent. Check the conversation before sending it again."
@@ -37,6 +39,8 @@ extension HostEngine {
         let clientId: UUID?
         let mentions: [Mention]?
         let queue: Bool?
+        /// From a laptop, the proof text that needs one carries (`textPresenceRefusal`).
+        var proof: PresenceProof?
     }
 
     func sendText(_ message: Outgoing, client: ClientOutbox?) async -> [ServerMessage] {
@@ -71,6 +75,11 @@ extension HostEngine {
         guard let session = found else { return refusing(message, HostErrorText.unknownSession) }
         if let reason = Self.driveRefusal(for: session) { return refusing(message, reason) }
         if let held = conflictRefusal(session.id) { return refusing(message, held) }
+        // A mention outside the checkout or of a secret, or a command that writes the agent's
+        // configuration: from a laptop, only with a proof for this exact text (SEC2).
+        if let refusal = textPresenceRefusal(message.text, proof: message.proof, session: session, client: client) {
+            return refusing(message, refusal)
+        }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
         compose.inputs.track(input.clientId, sessionId: session.id, client: client)
@@ -162,15 +171,22 @@ extension HostEngine {
         return earlier.state.map(RecentInputs.Repeat.known) ?? .uncertain
     }
 
-    /// At the start: the messages whose outcome the last run never learnt read as dropped
-    /// (`Store.settleUnknownInputs`), so the user may send them again under a new id.
-    func settleSentInputs() {
+    /// A message the agent's journal replay shows it took (`inputState(.delivered)` while the
+    /// replay gate holds): a stored row of this session that the last run never heard back
+    /// on (unknown, or still queued) now reads as delivered, so a repeat of its id is
+    /// answered `delivered`. No client is told: the replay is history. A row the replay does
+    /// not settle stays unknown, and a repeat is told the message may not have been sent.
+    func settleReplayed(_ clientId: UUID, _ state: InputState, of sessionId: String) {
+        guard state == .delivered, compose.inputs[clientId] == nil else { return }
+        let earlier: Store.SentInput?
         do {
-            let settled = try store.settleUnknownInputs()
-            if settled > 0 { log("host: \(settled) messages of the last run whose outcome is unknown read as not delivered") }
+            earlier = try store.sentInput(clientId)
         } catch {
-            log("host: settling the messages of the last run failed: \(error)")
+            log("host: reading the messages sent before failed: \(error)")
+            return
         }
+        guard let earlier, earlier.sessionId == sessionId, earlier.state == nil || earlier.state == .queued else { return }
+        keepSent(clientId, of: sessionId, .delivered)
     }
 
     /// Keeps what became of a message with a client id in the store (nil: unknown). A store
@@ -190,13 +206,17 @@ extension HostEngine {
         let receipt: SendReceipt
         defer { compose.inputs.sendEnded(input.clientId) }
         if answering { keepSent(input.clientId, of: session.id, nil) }
+        let driver: any AgentSession
         do throws(AgentFailure) {
-            let driver = try await ensureRunning(session)
+            driver = try await ensureRunning(session)
+        } catch {
+            return sendFailed(input.clientId, of: session.id, error, mayHaveLanded: false, answering: answering)
+        }
+        do throws(AgentFailure) {
             receipt = try await driver.send(input)
         } catch {
-            let replies = sendFailed(input.clientId, of: session.id, error, answering: answering)
-            if answering, compose.inputs[input.clientId]?.state == .dropped { keepSent(input.clientId, of: session.id, .dropped) }
-            return replies
+            let landed = await driver.mayHaveReached(after: error)
+            return sendFailed(input.clientId, of: session.id, error, mayHaveLanded: landed, answering: answering)
         }
         // The agent took a message: its conversation exists from here on.
         keepConversation(of: session.id)
@@ -209,18 +229,24 @@ extension HostEngine {
         return [.inputState(sessionId: session.id, clientId: input.clientId, state: state)]
     }
 
-    /// A message the agent did not take. One that may have landed stays tracked as it is;
-    /// any other is dropped, and the user is told why in fixed words.
-    private func sendFailed(_ clientId: UUID, of sessionId: String, _ failure: AgentFailure, answering: Bool) -> [ServerMessage] {
+    /// A message the agent did not take. One that may have landed (any time-out, or what the
+    /// driver says may have reached the agent: `AgentSession.mayHaveReached`, such as a
+    /// `notRunning` under a broker) stays tracked as it is, and its stored row stays unknown.
+    /// Any other is dropped, and the user is told why in fixed words.
+    private func sendFailed(
+        _ clientId: UUID, of sessionId: String, _ failure: AgentFailure, mayHaveLanded: Bool, answering: Bool
+    ) -> [ServerMessage] {
         log("host: a message to session \(sessionId) was not sent (\(failure.logWord))")
-        if case .timedOut = failure {
+        let timedOut = if case .timedOut = failure { true } else { false }
+        if timedOut || mayHaveLanded {
             compose.inputs.sendEnded(clientId)
             return [.error(Self.mayNotHaveBeenSent)]
         }
         compose.inputs.note(clientId, .dropped)
         let reason = Self.paletteHint(failure) ?? failure.message
-        let dropped: [ServerMessage] = answering ? [.inputState(sessionId: sessionId, clientId: clientId, state: .dropped)] : []
-        return dropped + [.error(reason)]
+        guard answering else { return [.error(reason)] }
+        if compose.inputs[clientId]?.state == .dropped { keepSent(clientId, of: sessionId, .dropped) }
+        return [.inputState(sessionId: sessionId, clientId: clientId, state: .dropped), .error(reason)]
     }
 
     /// "Use the command palette for /mcp": the driver refused a typed command that only its

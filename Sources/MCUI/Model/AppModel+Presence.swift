@@ -1,4 +1,5 @@
 import Foundation
+import MCCore
 import MCProtocol
 
 /// Requests the host applies from a laptop only with a presence proof (W4-SEC2): approving
@@ -48,6 +49,21 @@ extension AppModel {
             return
         }
         sendProven(statement, reason: reason, declined: declined, make)
+    }
+
+    /// The Touch ID prompt for text that needs a proof: the exact text, so the person sees
+    /// what they confirm.
+    static func textReason(_ text: String) -> String {
+        "send this text, which names a file outside the project or one that holds secrets, or changes the agent's settings: \u{201C}\(text)\u{201D}"
+    }
+
+    /// Whether `text` to session `sessionId` needs a proof by the host's rule (`TextPresence`),
+    /// judged from what this Mac knows: the session's project, agent and catalog.
+    func textNeedsPresence(_ text: String, sessionId: String) -> Bool {
+        guard let session = sessions.first(where: { $0.id == sessionId }) else { return false }
+        let names = TextPresence.configNames(catalog(for: sessionId)?.commands ?? [])
+        return TextPresence.needsPresence(
+            text, agent: session.agent, base: session.projectPath, roots: [session.projectPath], configNames: names)
     }
 
     /// Whether an approval of `record` is signed (and so replaces the app lock's prompt):
@@ -108,12 +124,19 @@ extension AppModel {
 
     /// Starting in a mode that asks nothing (or accepts edits itself) is proven; `.rules` and
     /// `.plan` are not (`PermissionMode.runNeedsPresence`, the host's rule too).
-    /// For a host that checks it (`HostFeature.boundPresence`) the proof binds the agent, the
-    /// prompt and the conversation resumed; an older host checks the path and mode only.
+    /// A prompt the host would want a proof for (`TextPresence`: a mention outside the folder
+    /// or of a secret, a command that writes the agent's configuration) is proven with the
+    /// prompt, the agent and the mode, the prompt shown in the Touch ID prompt. Otherwise, for
+    /// a host that checks it (`HostFeature.boundPresence`) the proof binds the mode, the agent,
+    /// the prompt and the conversation resumed; an older host checks the path and mode only.
     func sendStart(
         projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
         declined: (@MainActor () -> Void)? = nil, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
+        if let prompt, TextPresence.needsPresence(prompt, agent: agent, base: projectPath, roots: [projectPath]) {
+            let statement = PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt)
+            return sendProven(statement, reason: Self.textReason(prompt), declined: declined, make)
+        }
         guard mode.runNeedsPresence else {
             onSend(make(nil))
             return

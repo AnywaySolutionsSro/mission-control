@@ -58,6 +58,15 @@ extension AppModel {
         }
     }
 
+    /// The inspector's "Sign in": the MCP panel opens (from the catalog's list, if it never
+    /// showed) so the sign-in page is visible, and the sign-in starts there. Nothing for a
+    /// server turned off in Octopod.
+    public func signInMcpFromInspector(server: String, sessionId: String) {
+        guard let session = liveSession(sessionId), !mcpOffNames(session.agent).contains(server) else { return }
+        open(.mcp, sessionId: sessionId)
+        signInMcp(server: server, sessionId: sessionId)
+    }
+
     /// What the panel's Sign in says for `agent` with this Studio.
     public func mcpSignInTitle(for agent: AgentKind) -> String {
         agent == .claude && !hostFeatures.contains(.mcpServers) ? "Sign in in terminal" : "Sign in"

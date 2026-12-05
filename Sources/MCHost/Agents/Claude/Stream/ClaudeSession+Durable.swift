@@ -101,6 +101,11 @@ extension ClaudeSession {
         error == .timedOut(Self.writeStep) || (durable != nil && error == .notRunning)
     }
 
+    /// `AgentSession.mayHaveReached`: what `mayHaveLanded` says.
+    public func mayHaveReached(after failure: AgentFailure) async -> Bool {
+        mayHaveLanded(failure)
+    }
+
     // MARK: Letting go
 
     /// Ends the session and leaves its process running under its broker: for an app that
