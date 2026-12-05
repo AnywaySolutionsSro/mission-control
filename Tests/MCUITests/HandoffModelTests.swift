@@ -230,6 +230,12 @@ struct HandoffModelTests {
         #expect(model.mcp.sheet != nil && model.hasOpenSheet)
         #expect(chords.allSatisfy { !model.perform($0) })
         model.mcp.close()
+        model.git.sheet = GitSheet(target: .project(path: "/p"))
+        #expect(model.hasOpenSheet && chords.allSatisfy { !model.perform($0) })
+        model.git.sheet = nil
+        model.git.preview = GitFixtures.preview
+        #expect(model.hasOpenSheet && chords.allSatisfy { !model.perform($0) })
+        model.git.preview = nil
         model.tableViewChanged(true)
         #expect(chords.allSatisfy { !model.perform($0) })
         #expect(handoffs.isEmpty && !sent.all.contains { if case .interrupt = $0 { true } else { false } })

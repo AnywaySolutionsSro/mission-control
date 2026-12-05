@@ -43,10 +43,11 @@ extension AppModel {
     }
 
     /// A sheet covers the window (a panel, the review, New session, a sign-in, the MCP servers
-    /// sheet, the full table view): the session's menu chords do nothing.
+    /// sheet, a Git panel or confirmation, the full table view): the session's menu chords do
+    /// nothing.
     var hasOpenSheet: Bool {
         panels.open != nil || review != nil || isComposingSession || agents.login != nil || mcp.sheet != nil
-            || isTableViewOpen
+            || git.sheet != nil || git.preview != nil || isTableViewOpen
     }
 
     /// The full table view opened or closed (`TableViewerHost`).

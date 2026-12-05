@@ -1399,7 +1399,8 @@ its target moves, so a second change redirects the first instead of restarting i
   through `sendProven` and sends the return again; a declined prompt sends nothing and ends
   the return. Without a key, or with no return on its way, the refusal is shown like any other.
 - **⌘T** (`toggleTerminal`) does nothing while a sheet is open (`hasOpenSheet`: a panel, the
-  review, New session, a sign-in, the MCP servers sheet, the full table view). ⌘., ⌘E, ⌘⇧R
+  review, New session, a sign-in, the MCP servers sheet, `git.sheet` or `git.preview`, the full
+  table view). ⌘., ⌘E, ⌘⇧R
   and ⌘K (to open the palette) wait the same way (`performSessionCommand`); ⌘K still closes
   an open palette. `TableViewerHost` reports the table view through
   `AppModel.tableViewChanged` into `isTableViewOpen`. The menu item ignores a held key's repeats
