@@ -19,6 +19,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidSource(String)
     /// The file would be larger than `load` accepts (`maxFileBytes`).
     case tooLarge(String)
+    /// The MCP servers turned off in Octopod for this agent are unusable.
+    case invalidMcpOff(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -58,6 +60,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var phone: PhoneApprovalsConfig?
     /// Housekeeping's automatic clean-up; nil (off) until the user turns it on.
     public var housekeeping: HousekeepingConfig?
+    /// The MCP servers the owner turned off in Octopod, by agent (`AgentKind.rawValue`), each
+    /// list sorted (`HostEngine+McpOff`). Nil until a server is first turned off. Octopod's
+    /// own setting: the agents' files never change.
+    public var mcpOff: [String: [String]]?
 
     public init(
         projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String, codexPath: String? = nil,
@@ -96,6 +102,22 @@ public struct HostConfig: Codable, Sendable, Equatable {
         codexDefaults = try container.decodeIfPresent(AgentDefaults.self, forKey: .codexDefaults)
         phone = try container.decodeIfPresent(PhoneApprovalsConfig.self, forKey: .phone)
         housekeeping = try container.decodeIfPresent(HousekeepingConfig.self, forKey: .housekeeping)
+        mcpOff = try container.decodeIfPresent([String: [String]].self, forKey: .mcpOff)
+    }
+
+    /// The servers of `agent` turned off in Octopod.
+    public func mcpServersOff(_ agent: AgentKind) -> Set<String> {
+        Set(mcpOff?[agent.rawValue] ?? [])
+    }
+
+    /// The same config with `names` as the servers of `agent` turned off in Octopod; an agent
+    /// with none is dropped, and no list at all is nil.
+    public func settingMcpOff(_ names: Set<String>, for agent: AgentKind) -> HostConfig {
+        var copy = self
+        var lists = mcpOff ?? [:]
+        lists[agent.rawValue] = names.isEmpty ? nil : names.sorted()
+        copy.mcpOff = lists.isEmpty ? nil : lists
+        return copy
     }
 
     /// The defaults for `agent`'s new sessions.
@@ -142,6 +164,17 @@ public struct HostConfig: Codable, Sendable, Equatable {
         if defaultAgent == .unknown { throw HostConfigError.invalidDefault("defaultAgent") }
         for defaults in [claudeDefaults, codexDefaults].compactMap({ $0 }) {
             try defaults.validate()
+        }
+        try validateMcpOff()
+    }
+
+    /// Each list names an agent Octopod turns servers off for, and holds at most
+    /// `McpServersOff.maxNames` names, each once and each a name `McpServersOff.isName` takes.
+    private func validateMcpOff() throws {
+        for (agent, names) in mcpOff ?? [:] {
+            guard AgentKind(rawValue: agent).map(McpServersOff.supports) == true, names.count <= McpServersOff.maxNames,
+                  Set(names).count == names.count, names.allSatisfy(McpServersOff.isName)
+            else { throw HostConfigError.invalidMcpOff(agent) }
         }
     }
 

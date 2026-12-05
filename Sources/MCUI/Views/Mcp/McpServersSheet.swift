@@ -160,11 +160,11 @@ struct McpServerListView: View {
         }
     }
 
-    /// "J/K move · E edit · ⌫ remove · S sign in · A other agent", from the catalog.
+    /// "J next · E edit · ⌫ remove · S sign in · U use in Octopod · A other agent", from the catalog.
     static var hints: String {
         let pairs: [(KeyIntent, String)] = [
             (.moveNext, "next"), (.editMcpServer, "edit"), (.removeMcpServer, "remove"), (.signInMcpServer, "sign in"),
-            (.switchMcpAgent, "other agent"),
+            (.toggleMcpUse, "use in Octopod"), (.switchMcpAgent, "other agent"),
         ]
         return pairs.compactMap { intent, word in AssistantKeys.hint(for: intent, in: .mcpServers).map { $0 + " " + word } }
             .joined(separator: " · ")
@@ -182,25 +182,44 @@ struct McpServerEntryRow: View {
     let server: McpServerEntry
     let isSelected: Bool
 
+    /// The sheet's agent; Claude while it closes.
+    var agent: AgentKind { model.mcp.sheet?.agent ?? .claude }
+
+    var isOff: Bool { model.mcpOffNames(agent).contains(server.name) }
+
     var body: some View {
         let state = model.mcpState(of: server)
+        let isOff = isOff
         VStack(alignment: .leading, spacing: Metrics.xxs) {
             HStack(spacing: Metrics.sm) {
                 Text(verbatim: server.name).font(Typography.bodyEmphasis).foregroundStyle(Palette.textPrimary).lineLimit(1)
+                    .opacity(isOff ? McpPanel.offOpacity : 1)
                 Chip(text: Self.scopeText(server.scope), tone: .neutral)
                 Spacer(minLength: Metrics.sm)
-                Chip(text: Self.stateText(state, live: server.signInSession != nil), tone: McpPanel.tone(state))
-                actions(state)
+                Chip(
+                    text: isOff ? McpPanel.offInOctopod : Self.stateText(state, live: server.signInSession != nil),
+                    tone: isOff ? .neutral : McpPanel.tone(state))
+                actions(isOff ? .disabled : state)
             }
-            Text(verbatim: Self.target(server))
-                .font(Typography.monoSmall)
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if let issue = server.issue {
+            HStack(spacing: Metrics.sm) {
+                Text(verbatim: Self.target(server))
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .opacity(isOff ? McpPanel.offOpacity : 1)
+                Spacer(minLength: Metrics.sm)
+                if model.canTurnOffMcp(agent) {
+                    McpUseSwitch(isOn: !isOff, onChange: setUse)
+                }
+            }
+            if let issue = server.issue, !isOff {
                 Text(verbatim: issue).font(Typography.small).foregroundStyle(Palette.warning).lineLimit(2)
             }
-            if let signIn = model.mcpSignIn(for: server) {
+            if agent == .claude, McpServersOff.isConnector(server.name) {
+                McpConnectorHint(onOpen: model.openConnectorSettings)
+            }
+            if let signIn = model.mcpSignIn(for: server), !isOff {
                 McpSignInView(signIn: signIn, onOpen: openPage)
             }
         }
@@ -237,6 +256,11 @@ struct McpServerEntryRow: View {
 
     func select() {
         model.mcp.selected = server.id
+    }
+
+    /// The **Use in Octopod** switch moved.
+    func setUse(_ use: Bool) {
+        model.setMcpServer(server.name, use: use, agent: agent)
     }
 
     func signIn() {

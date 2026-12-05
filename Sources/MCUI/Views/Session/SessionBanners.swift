@@ -47,10 +47,11 @@ enum SessionBanner: Equatable, Identifiable {
     /// moves until it ends. The usage limit shows for a Claude session that no turn runs
     /// in (a turn the limit stopped leaves it idle). The crash shows only for a session the
     /// host says crashed (`SessionLifecycleState.crashed`) and that is still errored, and
-    /// never beside a sign-in banner, which says what to do first.
+    /// never beside a sign-in banner, which says what to do first. A server turned off in
+    /// Octopod (`mcpOff`) never counts toward the MCP sign-in banner.
     @MainActor static func banners(
         for session: SessionInfo, lifecycle: SessionLifecycleState?, catalog: SessionCatalog?,
-        usage: SubscriptionUsage?, agent: AgentStatus? = nil, now: Date = Date()
+        usage: SubscriptionUsage?, agent: AgentStatus? = nil, now: Date = Date(), mcpOff: Set<String> = []
     ) -> [SessionBanner] {
         var banners: [SessionBanner] = []
         if let paused = lifecycle?.paused {
@@ -74,7 +75,7 @@ enum SessionBanner: Equatable, Identifiable {
         if session.restriction == .untrustedFolder {
             banners.append(.untrustedFolder)
         }
-        let needAuth = (catalog?.mcp ?? []).filter { $0.state == .needsAuth }
+        let needAuth = (catalog?.mcp ?? []).filter { $0.state == .needsAuth && !mcpOff.contains($0.name) }
         if !needAuth.isEmpty {
             banners.append(.mcpNeedsAuth(PanelServer.rows(needAuth).prefix(maxServers).map(\.name)))
         }
@@ -160,6 +161,11 @@ struct SessionBannerActions {
     let signIn: () -> Void
     let openMcp: () -> Void
     let resume: () -> Void
+    /// The MCP banner's **Don't ask for these**; nil where servers can't be turned off in
+    /// Octopod (a Codex session, or a Studio without it).
+    var dontAskMcp: (() -> Void)?
+
+    static let dontAskTitle = "Don't ask for these"
 
     /// The button's title, key hint and action; nil for a banner without one.
     func button(for banner: SessionBanner) -> (title: String, key: String?, perform: () -> Void)? {
@@ -170,6 +176,12 @@ struct SessionBannerActions {
         case .crashed: ("Resume", nil, resume)
         case .interrupted, .usageLimit, .paused: nil
         }
+    }
+
+    /// A second, quieter button: only the MCP banner's **Don't ask for these**.
+    func secondary(for banner: SessionBanner) -> (title: String, perform: () -> Void)? {
+        guard case .mcpNeedsAuth = banner, let dontAskMcp else { return nil }
+        return (Self.dontAskTitle, dontAskMcp)
     }
 }
 
@@ -189,7 +201,8 @@ struct SessionBanners: View {
             ForEach(banners) { banner in
                 SessionBannerRow(
                     banner: banner, agentName: AgentBadge.style(for: agent).label, now: now,
-                    button: actions.button(for: banner), onDismiss: { onDismiss(banner) })
+                    button: actions.button(for: banner), secondary: actions.secondary(for: banner),
+                    onDismiss: { onDismiss(banner) })
                     .arrives(.banner)
             }
         }
@@ -204,17 +217,21 @@ struct SessionBannerRow: View {
     let agentName: String
     let now: Date
     let button: (title: String, key: String?, perform: () -> Void)?
+    /// A second, quieter button (the MCP notice's **Don't ask for these**).
+    let secondary: (title: String, perform: () -> Void)?
     let onDismiss: () -> Void
     @State private var isExpanded: Bool
 
     init(
         banner: SessionBanner, agentName: String, now: Date, button: (title: String, key: String?, perform: () -> Void)?,
-        onDismiss: @escaping () -> Void = {}, isExpanded: Bool = false
+        secondary: (title: String, perform: () -> Void)? = nil, onDismiss: @escaping () -> Void = {},
+        isExpanded: Bool = false
     ) {
         self.banner = banner
         self.agentName = agentName
         self.now = now
         self.button = button
+        self.secondary = secondary
         self.onDismiss = onDismiss
         _isExpanded = State(initialValue: isExpanded)
     }
@@ -234,6 +251,15 @@ struct SessionBannerRow: View {
                 .accessibilityLabel(Text(verbatim: fullText))
                 .accessibilityHint(Text(verbatim: isExpanded ? "Shows one line" : "Shows the whole notice"))
             Spacer(minLength: Metrics.sm)
+            if let secondary {
+                Button(action: secondary.perform) {
+                    PillLabel(title: secondary.title, symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .quiet))
+                .controlSize(.small)
+                .focusable(false)
+                .fixedSize()
+            }
             if let button {
                 Button(action: button.perform) {
                     PillLabel(title: button.title, symbol: nil, key: button.key)

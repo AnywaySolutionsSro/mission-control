@@ -109,7 +109,8 @@ doesn't finish in time, the change may or may not have been made: the sheet says
 
 New sessions use the servers as listed. A session that is already running keeps the
 servers it started with: to give it a change, end it and resume its conversation in a new
-session (see [Sessions](sessions.md)).
+session (see [Sessions](sessions.md)). Turning a server off in Octopod is the exception: it
+reaches running sessions at once (see below).
 
 ## Signing in
 
@@ -133,9 +134,49 @@ project to sign in." (or Codex). The session's own **MCP servers** panel has the
 With a Studio whose Octopod is older, a Claude session's **Sign in in terminal** opens the
 session in a terminal instead.
 
+## Turning a server off in Octopod
+
+Some servers can't be removed from Octopod: claude.ai connectors, plugins, and servers your
+organisation manages (**Managed elsewhere**). You can still turn any Claude server off for
+Octopod's sessions, so it never asks you to sign in there.
+
+![Use in Octopod in the sheet](../../Tests/MCUITests/__Snapshots__/McpOffSnapshotTests/theSheetShowsEachServersSwitchAndAConnectorTurnedOff.mcp-sheet-use-light.png)
+
+- Every row of Claude's list has a **Use in Octopod** switch, **Managed elsewhere** ones
+  included. Turn it off (or press u on the row) and the server shows dimmed, as **Off in
+  Octopod**, with no **Sign in**.
+- Every Claude session in Octopod then turns the server off: new sessions as they start,
+  running ones at once. Turning the switch back on turns it back on in running sessions too.
+- Only Octopod changes. Claude's own settings stay as they are: the server is still there in
+  a terminal session and in claude.ai.
+- The choice is kept on the Studio, so it is the same on the Studio and the laptop. From the
+  laptop the switch asks for Touch ID first.
+- Codex's list has no switch: Codex can turn a server off only in its own settings.
+- The switch needs a Studio whose Octopod is new enough; with an older one there is none.
+
+A session's **MCP servers** panel shows the servers turned off in Octopod dimmed, as **Off in
+Octopod**.
+
+### "MCP servers need you to sign in"
+
+![The banner with Don't ask for these](../../Tests/MCUITests/__Snapshots__/McpOffSnapshotTests/theBannerOffersDontAskForThese.mcp-banner-dont-ask-light.png)
+
+Servers turned off in Octopod never count toward this banner. The banner of a Claude session
+also has **Don't ask for these**: it turns every server the banner names off in Octopod in one
+step (after Touch ID on the laptop). They leave the banner at once and a message says, for
+example, "Turned off 2 MCP servers in Octopod", with **Undo** (or ⌘Z). Undo brings them back
+and changes nothing. To turn one back on later, use its switch in the sheet.
+
+### claude.ai connectors
+
+A server whose name starts with "claude.ai" is a connector you added in claude.ai. Its row
+says "Remove it for good in claude.ai › Settings › Connectors"; **Open claude.ai** opens that
+page in your browser. Nothing opens until you click it.
+
 ## Keys
 
-In the sheet's list: j/k or ↓/↑ move, n adds, e edits, ⌫ removes, s signs in, r reads the
-list again, a shows the other agent's servers, Escape goes back or closes. In the form and
+In the sheet's list: j/k or ↓/↑ move, n adds, e edits, ⌫ removes, s signs in, u turns the
+server off in Octopod or back on (Claude), r reads the list again, a shows the other agent's
+servers, Escape goes back or closes. In the form and
 the confirmation, ⌘↩ goes on and Escape goes back. See
 [Keyboard shortcuts](keyboard-shortcuts.md#mcp-servers).

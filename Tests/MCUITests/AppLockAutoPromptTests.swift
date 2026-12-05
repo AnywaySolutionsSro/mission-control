@@ -54,7 +54,7 @@ struct AppLockAutoPromptTests {
         authenticator.passes = false
         await lock.lockScreenShown()
         #expect(lock.isLocked)
-        #expect(lock.unlockFailed)
+        #expect(!lock.unlockFailed)
         // The same lock screen again, or an activation with no visit elsewhere: no prompt.
         await lock.lockScreenShown()
         await lock.appBecameActive()
@@ -200,5 +200,71 @@ struct AppLockAutoPromptTests {
     @Test func theSystemAuthenticatorAsksTheBiometricPolicy() {
         #expect(LocalDeviceAuthenticator(makeContext: { FakeAuthContext() }).canUseBiometrics())
         #expect(!LocalDeviceAuthenticator(makeContext: { FakeAuthContext(biometrics: false) }).canUseBiometrics())
+    }
+}
+
+/// LOCK2: an auto-prompt that fails stays quiet, and a success unlocks only its own lock.
+@MainActor
+struct AppLockPromptOutcomeTests {
+    let scratch = ScratchDefaults()
+    let authenticator = FakeAuthenticator()
+
+    func makeLock() -> AppLock {
+        AppLock(preferences: LockPreferences(defaults: scratch.defaults), authenticator: authenticator, isAppActive: { true })
+    }
+
+    @Test(.timeLimit(.minutes(15))) func aFailedAutoPromptShowsNoNoteButAFailedClickDoes() async {
+        let lock = makeLock()
+        lock.activate()
+        authenticator.passes = false
+        await lock.lockScreenShown()
+        #expect(authenticator.reasons.count == 1)
+        #expect(lock.isLocked)
+        #expect(!lock.unlockFailed)
+        await lock.unlock()
+        #expect(lock.unlockFailed)
+    }
+
+    @Test(.timeLimit(.minutes(15))) func aFailedAutoPromptLeavesAnEarlierClicksNoteAsItWas() async {
+        let lock = makeLock()
+        lock.activate()
+        authenticator.passes = false
+        await lock.lockScreenShown()
+        await lock.unlock()
+        #expect(lock.unlockFailed)
+        lock.appResignedActive()
+        await lock.appBecameActive()
+        #expect(authenticator.reasons.count == 3)
+        #expect(lock.unlockFailed)
+    }
+
+    @Test(.timeLimit(.minutes(15))) func aSuccessDoesNotUnlockALockThatCameDuringThePrompt() async {
+        let lock = makeLock()
+        lock.activate()
+        authenticator.holds = true
+        let shown = Task { await lock.lockScreenShown() }
+        #expect(await until { authenticator.isPrompting })
+        // The Mac slept and woke while the prompt was up: a new lock.
+        lock.lock()
+        authenticator.release()
+        await shown.value
+        #expect(lock.isLocked)
+        #expect(!lock.unlockFailed)
+    }
+
+    @Test(.timeLimit(.minutes(15))) func aClickedSuccessDoesNotUnlockALockThatCameDuringThePrompt() async {
+        let lock = makeLock()
+        lock.activate()
+        authenticator.holds = true
+        let click = Task { await lock.unlock() }
+        #expect(await until { authenticator.isPrompting })
+        lock.lock()
+        authenticator.release()
+        await click.value
+        #expect(lock.isLocked)
+        // The new lock's own prompt then unlocks.
+        authenticator.holds = false
+        await lock.unlock()
+        #expect(!lock.isLocked)
     }
 }

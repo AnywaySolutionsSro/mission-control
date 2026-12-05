@@ -15,7 +15,8 @@ extension HostEngine {
     /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
     /// undoing a doctor's config change, giving a standing grant, carrying out a proposed
     /// plan, note or note retirement (bound to the stored action), running a previewed MCP
-    /// server change (bound to its commands), and asking Codex to trust a folder (bound to the
+    /// server change (bound to its commands), turning MCP servers off in Octopod or back on
+    /// (bound to the names), and asking Codex to trust a folder (bound to the
     /// agent and the folder). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
@@ -90,6 +91,10 @@ extension HostEngine {
             // signs as nothing a proof can match, and is then refused as expired.
             let statement = mcpConfig.held(token).map(PresenceStatement.mcpChange) ?? .mcpChange(token: token, commandHash: "")
             return (statement, proof)
+        case .setMcpServersOff(let agent, let names, let off, let proof):
+            // It changes what every session of the agent loads: a laptop proves it for
+            // exactly these names, this agent and this direction.
+            return (.mcpUse(agent: agent, names: names, off: off), proof)
         case .actOnProposal(let id, _, let proof):
             // A saved or retired note (durable memory) and a saved plan (what a goal's grant
             // covers): a laptop proves it for the record's stored action (Z3 M3).

@@ -27,6 +27,8 @@ struct SessionPanelSheet: View {
     /// The MCP panel's "Manage servers…" and "Open in browser"; nil hides them.
     var onManageMcp: (() -> Void)?
     var onOpenMcp: (() -> Void)?
+    /// The servers of the session's agent turned off in Octopod: shown dimmed, "Off in Octopod".
+    var mcpOff: Set<String> = []
 
     /// The line under the title: updating, why the last update failed, or how old the
     /// content is while offline; nil when there is nothing to say.
@@ -82,7 +84,7 @@ struct SessionPanelSheet: View {
         case .servers(let servers):
             McpPanel(
                 servers: servers, signInTitle: signInTitle, signIn: signIn, onSignIn: onSignIn, onManage: onManageMcp,
-                onOpen: onOpenMcp)
+                onOpen: onOpenMcp, offInOctopod: mcpOff)
         case .text(let text):
             ScrollView {
                 Text(verbatim: text.isEmpty ? Self.empty : text)

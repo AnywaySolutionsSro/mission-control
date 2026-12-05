@@ -173,10 +173,20 @@ struct TableExportTests {
         #expect(text == "Name,Note,Score\na,\"x, \"\"y\"\"\",3\nb | c,'=SUM(A1),-4")
     }
 
+    @Test func aListItemOrARuleEndsATable() {
+        for line in ["- item", "* item | x", "1. one | x", "---", "* * *"] {
+            #expect(!MarkdownTableRow.continues(Substring(line)))
+        }
+        #expect(MarkdownTableRow.continues("| a | b |"))
+        #expect(MarkdownTableRow.continues("a | -b"))
+    }
+
     @Test func tsvJoinsWithTabsAndFlattensBreaks() {
         let text = TableExport.text(table, rows: [1], columns: [1, 2], format: .tsv, header: false)
         #expect(text == "'=SUM(A1)\t-4")
         #expect(TableExport.tsvField("a\tb\nc") == "a b c")
+        #expect(TableExport.tsvField("say \"hi\"\tnow") == "\"say \"\"hi\"\" now\"")
+        #expect(TableExport.line(of: ["=1+1", "a\"b"], format: .tsv) == "'=1+1\t\"a\"\"b\"")
         #expect(TableExport.csvField("a\nb") == "\"a\nb\"")
         #expect(TableExport.guarded("@x") == "'@x")
         #expect(TableExport.guarded("+5") == "+5")

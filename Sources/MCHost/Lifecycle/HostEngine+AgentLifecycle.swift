@@ -136,14 +136,15 @@ extension HostEngine {
     }
 
     /// What a new subscriber needs after its snapshot: the inventory, and the lifecycle
-    /// state and catalog of every session that still exists.
+    /// state and catalog of every session that still exists, and the MCP servers turned off
+    /// in Octopod.
     func lifecycleGreeting() -> [ServerMessage] {
         let live = Set(storedSessions().map(\.id))
         let states = lifecycleRuntime.sessions.values.filter { live.contains($0.sessionId) }
             .sorted { $0.sessionId < $1.sessionId }
         let inventory = lifecycleRuntime.inventory
         return (inventory.isEmpty ? [] : [.agentInventory(inventory)]) + states.map { .sessionLifecycle($0) }
-            + catalogGreeting(live: live)
+            + catalogGreeting(live: live) + mcpOffGreeting()
     }
 
     // MARK: Inventory

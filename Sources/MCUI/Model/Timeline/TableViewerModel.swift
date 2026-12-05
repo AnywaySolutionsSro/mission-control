@@ -143,7 +143,8 @@ public final class TableViewerModel: Identifiable {
         case .copySelection: copy(.tsv, everything: false)
         case .focusSearch: filterRequests += 1
         case .sortColumn: toggleSort(cursor?.column ?? sort?.column ?? 0)
-        default: close()
+        case .cancel: close()
+        default: break
         }
     }
 

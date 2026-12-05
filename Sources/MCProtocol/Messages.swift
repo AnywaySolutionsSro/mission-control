@@ -414,6 +414,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case confirmMcpChange(token: UUID, proof: PresenceProof? = nil)
     /// The user cancelled the preview `token`: the host forgets it (and the secrets it holds).
     case discardMcpChange(token: UUID)
+    /// Turns `names` of `agent` off in Octopod (`off`), or back on (`HostFeature.mcpUseInOctopod`):
+    /// kept in Octopod's own config, sent to every client as `mcpServersOff`, and applied to
+    /// every running session of the agent at once. From a laptop it needs a proof of
+    /// `PresenceStatement.mcpUse` for exactly these names.
+    case setMcpServersOff(agent: AgentKind, names: [String], off: Bool, proof: PresenceProof? = nil)
 
     // Folder trust (`HostFeature.folderTrust`). A client sends neither to a host without it.
     /// Whether `agent` (Codex) trusts listed project `projectPath`, read from the agent
@@ -596,6 +601,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case mcpChangePreview(McpChangePreview)
     /// What a confirmed change came to (`confirmMcpChange`).
     case mcpChangeResult(McpChangeResult)
+    /// The servers turned off in Octopod for one agent (`HostFeature.mcpUseInOctopod`): after the
+    /// snapshot, and to every client on every change.
+    case mcpServersOff(McpServersOff)
     /// The answer to `readFolderTrust` and `trustFolder` (`HostFeature.folderTrust`).
     case folderTrust(FolderTrust)
     /// The answer to a `startSession` or `resumeConversation` whose agent started

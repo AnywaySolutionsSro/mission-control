@@ -10,7 +10,8 @@ import MCProtocol
 ///
 /// A request of the agent's goes to `HostEngine+Approvals`; a replayed one waits for the
 /// restore to settle (`settleRestore`). The catalog, MCP servers and input states go to
-/// `HostEngine+Catalog` and `HostEngine+Compose`, the limits to `HostEngine+Usage`, a Codex
+/// `HostEngine+Catalog` and `HostEngine+Compose` (and to `HostEngine+McpOff`, which turns
+/// off the servers the owner turned off in Octopod), the limits to `HostEngine+Usage`, a Codex
 /// policy to the store (`keepPolicy`).
 extension HostEngine {
     static let turnEndedReason = "cancelled: the turn ended"
@@ -83,8 +84,10 @@ extension HostEngine {
             keepPolicy(policy, of: sessionId)
         case .catalog(let catalog):
             catalogArrived(catalog, of: session)
+            askForMcpOff(session)
         case .mcp(let servers):
             mcpArrived(servers, of: session)
+            turnOffListed(servers, of: session)
         case .inputState where drive.gate.suppressesSideEffects(sessionId):
             // A replayed message's state is history: clients are told nothing stale.
             break

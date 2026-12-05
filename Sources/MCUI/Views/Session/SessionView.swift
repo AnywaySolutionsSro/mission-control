@@ -192,7 +192,7 @@ struct SessionView: View {
                 panel: open.panel, state: model.panels.state(open.panel, sessionId: session.id), agent: session.agent,
                 signIn: model.mcpSignIn(sessionId: session.id), signInTitle: model.mcpSignInTitle(for: session.agent),
                 isOffline: model.connection != .connected, now: model.now, onSignIn: signInMcp, onClose: model.closePanel,
-                onManageMcp: manageMcpAction, onOpenMcp: openMcpPage)
+                onManageMcp: manageMcpAction, onOpenMcp: openMcpPage, mcpOff: model.mcpOffNames(session.agent))
         }
     }
 
@@ -231,6 +231,16 @@ struct SessionView: View {
         model.open(.mcp, sessionId: session.id)
     }
 
+    var bannerActions: SessionBannerActions {
+        var actions = SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp, resume: resumeCrashed)
+        if model.canTurnOffMcp(session.agent) { actions.dontAskMcp = dontAskMcp }
+        return actions
+    }
+
+    func dontAskMcp() {
+        model.dontAskForMcp(sessionId: session.id)
+    }
+
     func cancelHeld(_ id: UUID) {
         model.cancelHeld(id, sessionId: session.id)
     }
@@ -260,10 +270,7 @@ struct SessionView: View {
                 // The clock ticks every second: only the notices read it.
                 ObservationScope {
                     SessionBanners(
-                        banners: banners, agent: session.agent, now: model.now,
-                        actions: SessionBannerActions(
-                            openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
-                            resume: resumeCrashed),
+                        banners: banners, agent: session.agent, now: model.now, actions: bannerActions,
                         trailingGap: 0, onDismiss: dismissNotice)
                 }
                 .column()

@@ -77,13 +77,19 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// agent runs, or with a `failure` that carries its `reason`. Only with such a host does
     /// New session stay open until the start is answered; with an older one it closes at once.
     case startOutcomes
+    /// Keeps the MCP servers the owner turned off in Octopod, per agent, in its own config
+    /// (`setMcpServersOff`, from a laptop with a proof of `PresenceStatement.mcpUse`), sends
+    /// them as `mcpServersOff` after the snapshot and on every change, and turns them off in
+    /// every Claude session through the session's own `mcp_toggle`. A client sends
+    /// `setMcpServersOff` only to a host with it, and shows no switch otherwise.
+    case mcpUseInOctopod
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
-        .messageAuthors, .agentUsage, .mcpServers, .folderTrust, .startOutcomes,
+        .messageAuthors, .agentUsage, .mcpServers, .folderTrust, .startOutcomes, .mcpUseInOctopod,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

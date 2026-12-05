@@ -1128,7 +1128,7 @@ GFM pipe tables are a block of their own, `MarkdownBlock.table(MarkdownTable)`
   backtick runs are indexed once, so a row is split in linear time. A table starts at a row
   with a pipe followed by a delimiter row with as many cells (`startsTable`); it ends a
   paragraph or a list there. It goes on while lines are not blank, hold a pipe and start no
-  fence, heading or quote (`continues`). Missing cells are empty; extra cells are dropped.
+  fence, heading, quote, list item or horizontal rule (`continues`). Missing cells are empty; extra cells are dropped.
 - **Cells.** `MarkdownTableBuilder.cell` bounds the source, makes escaped pipes plain, renders
   it with `MarkdownInline.renderCell` (the inline parser only when the cell holds a markup
   character or `www.`; otherwise only `sanitizeRun`, which is what the parser makes of it),
@@ -1154,7 +1154,7 @@ minimums), else the same layout at natural widths in a sideways `ScrollView`.
 `TableGridLayout` (`TableGridLayout.swift`) places the cells (`TableCellView`) row by row; a
 row is as tall as its tallest cell at the column widths. Its cache keeps the widths and row
 heights per width offered (4 at most), so a layout pass at the same width measures nothing.
-Cells are selectable text. A double-click on the table, **Open** and "Show all" call the
+Cells are selectable text. **Open** and "Show all" call the
 `TableOpener` in the environment.
 
 `TableViewerHost` (`Views/Session/TableViewerSheet.swift`), on `RootView`, puts the opener in
@@ -1176,7 +1176,7 @@ sheet goes away with the window's content when the app locks. `TableViewerModel`
 
 `TableExport` (`TableExport.swift`) writes the text: Markdown from the cells' sources (header,
 alignment row, pipes escaped); CSV per RFC 4180 with line feeds; TSV with tabs, a tab or line
-break in a field made a space. CSV and TSV fields that a spreadsheet would read as a formula
+break in a field made a space; a field with a `"` is quoted with the quotes doubled, as in CSV, so a paste cannot merge cells. CSV and TSV fields that a spreadsheet would read as a formula
 (`=`, `+`, `-`, `@`, tab, carriage return, and not a number) get a leading `'`. **All** copies
 the header and the rows shown; **Selection** copies the selected cells (Markdown adds the
 selected columns' header). With nothing selected, a selection copy copies everything.
@@ -1432,7 +1432,8 @@ its target moves, so a second change redirects the first instead of restarting i
 `AppModel.notices(for:)` (`Model/Session/AppModel+SessionInspector.swift`) feeds them to
 `SessionBanners`, less those put away. `SessionBannerRow` is one line: icon, title and
 message (`SessionBannerRow.styled`, one line until its text is clicked, then all of it), the
-button and ×. The whole text is the line's `.help` and its accessibility label.
+quiet second button where there is one (`SessionBannerActions.secondary`, the MCP notice's
+**Don't ask for these**), the button and ×. The whole text is the line's `.help` and its accessibility label.
 `AppModel.dismissNotice(_:sessionId:)` keeps the dismissed `SessionBanner` value in
 `SessionInspectorStore.dismissedNotices` (per session, one per kind, for the run of the app):
 a banner whose value changes (another server, another reset time) shows again. Only a banner

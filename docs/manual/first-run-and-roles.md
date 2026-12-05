@@ -64,7 +64,7 @@ On the laptop Octopod locks with Touch ID or your Mac's password:
 
 Locked, the window, Settings and the menu bar show nothing of your sessions. The lock screen says **Octopod is locked** and offers **Unlock**. Your sessions keep running on the Studio.
 
-When the lock screen comes up (at launch, after sleep or wake, or after the idle time), Octopod asks for Touch ID at once, so you don't have to click **Unlock** first. It asks once. If you cancel, or Touch ID fails, it doesn't ask again by itself: click **Unlock**, or switch to another app and come back to Octopod, which asks again. While Octopod is in the background it doesn't ask; it asks when you bring it to the front. A Mac without Touch ID (or with no finger enrolled) asks only when you click **Unlock**, with your password.
+When the lock screen comes up (at launch, after sleep or wake, or after the idle time), Octopod asks for Touch ID at once, so you don't have to click **Unlock** first. It asks once. If you cancel, or Touch ID fails, the lock screen shows no warning and doesn't ask again by itself: click **Unlock**, or switch to another app and come back to Octopod, which asks again. While Octopod is in the background it doesn't ask; it asks when you bring it to the front. A Mac without Touch ID (or with no finger enrolled) asks only when you click **Unlock**, with your password.
 
 ### Locking it yourself
 

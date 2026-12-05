@@ -55,7 +55,6 @@ public struct MarkdownTableView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous), fill: Palette.well)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
-        .simultaneousGesture(TapGesture(count: 2).onEnded(open))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.accessibilityLabel(table))
         .accessibilityAction(named: Text(Self.copyActionName), copy)

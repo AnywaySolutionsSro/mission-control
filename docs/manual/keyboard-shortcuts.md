@@ -144,6 +144,7 @@ In the MCP servers sheet (see [MCP servers](mcp-servers.md)):
 | `e` | Edit the server |
 | ⌫ | Remove the server (shows the command first) |
 | `s` | Sign the server in |
+| `u` | Turn the server off in Octopod, or back on (Claude) |
 | `r` | Read the list again |
 | `a` | The other agent's servers |
 | ⌘↩ | In the form: show the command. In the confirmation: run it |
