@@ -189,6 +189,14 @@ struct AppLockAutoPromptTests {
         #expect(authenticator.reasons.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(15))) func byDefaultTheAppCountsAsNotInFrontAndNothingIsAsked() async {
+        let lock = AppLock(preferences: LockPreferences(defaults: scratch.defaults), authenticator: authenticator)
+        lock.activate()
+        await lock.lockScreenShown()
+        #expect(authenticator.reasons.isEmpty)
+        #expect(lock.isLocked)
+    }
+
     @Test func theSystemAuthenticatorAsksTheBiometricPolicy() {
         #expect(LocalDeviceAuthenticator(makeContext: { FakeAuthContext() }).canUseBiometrics())
         #expect(!LocalDeviceAuthenticator(makeContext: { FakeAuthContext(biometrics: false) }).canUseBiometrics())
