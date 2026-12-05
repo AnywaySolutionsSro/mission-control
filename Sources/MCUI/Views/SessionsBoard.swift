@@ -51,6 +51,8 @@ struct SessionsBoard: View {
 
     func switched() {
         fade = fade.switched(at: model.clock())
+        // Nothing stays over the next session's conversation.
+        model.closeInspectorOverlay()
     }
 
     /// The list shows unless it was hidden with a session open.
@@ -63,8 +65,8 @@ struct SessionsBoard: View {
     }
 
     private var board: some View {
-        VStack(alignment: .leading, spacing: Metrics.xl) {
-            AreaHeader(model: model, title: "Sessions") {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            AreaHeader(model: model, title: "Sessions", isCompact: true) {
                 Text(verbatim: Self.subtitle(total: model.sessions.count, waiting: model.waitingCount))
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -81,7 +83,8 @@ struct SessionsBoard: View {
                 }
             }
         }
-        .padding(Metrics.contentInset)
+        .padding(.horizontal, Metrics.contentInset)
+        .padding(.vertical, Metrics.lg)
         .clipped()
         .environment(
             \.conversationWidthChange,

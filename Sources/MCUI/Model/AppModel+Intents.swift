@@ -461,6 +461,10 @@ extension AppModel {
         if intent == .toggleFeedColumn {
             return toggleFeedColumn()
         }
+        // The session's inspector: layout only, so it works from the composer too.
+        if intent == .toggleInspector {
+            return toggleInspector()
+        }
         if intent == .focusComposer {
             return focusComposerByKey()
         }

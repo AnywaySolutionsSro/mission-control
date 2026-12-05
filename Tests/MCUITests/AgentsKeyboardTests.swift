@@ -365,8 +365,8 @@ struct AgentsKeyboardTests {
     @Test func theStripCountsWhatRunsAndOpensTheView() {
         let model = F.model(sent: sent)
         #expect(model.runningAgents(in: F.claudeId) == 2)
-        #expect(AgentsStrip.text(2) == "2 agents running · ⇧⌘A")
-        #expect(AgentsStrip.text(1) == "1 agent running · ⇧⌘A")
+        #expect(RunningAgentsChip.help(2) == "2 agents running · ⇧⌘A")
+        #expect(RunningAgentsChip.help(1) == "1 agent running · ⇧⌘A")
         #expect(model.runningAgents(in: "s-none") == 0)
     }
 }

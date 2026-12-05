@@ -35,11 +35,11 @@ When Claude Code works from a to-do list, Octopod shows it as the session's **pl
 - the active step as the card's title;
 - one chip per step: done (green, ✓), active (blue, ●), or pending.
 
-The plan updates as Claude ticks steps off. Without a plan (Codex, or Claude before its first plan) the Now card shows the session's status instead: **Working…**, **Waiting on you**, **Idle**, **Ended**, **Stopped with an error**, **Interrupted by a restart** or **Status unknown**.
+The plan updates as Claude ticks steps off. The session header's status shows the current step ("working · Fix layout shifts on /pricing"), and the inspector's **Plan** part shows how many steps are done and each step: done ones with ✓, the current one with ●. Without a plan (Codex, or Claude before its first plan) the status says what the session does: **idle**, **working**, **waiting on you** and so on.
 
-The Now card also has **Interrupt**, which stops the agent's current turn (⌘.).
+**Interrupt** in the session header stops the agent's current turn (⌘.).
 
-![The Now card with a plan](../../Tests/MCUITests/__Snapshots__/NowCardTests/planMidway.midway-light.png)
+![The plan in the inspector](../../Tests/MCUITests/__Snapshots__/SessionInspectorTests/theSessionAtEachWidth-window.session-1700-light.png)
 
 ### Plan mode
 

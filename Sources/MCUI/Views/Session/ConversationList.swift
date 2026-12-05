@@ -141,9 +141,10 @@ struct ConversationList: View {
         .onAppear(perform: appeared)
         .overlay(alignment: .bottom) {
             if follow.follower.showsJumpToLatest {
-                JumpToLatestPill(
-                    unseenCount: follow.unseenCount, keys: follow.showsKeys ? TailFollowLogic.pillKeys : nil,
-                    onJump: jumpToLatest)
+                JumpToLatestDock(
+                    pill: JumpToLatestPill(
+                        unseenCount: follow.unseenCount, keys: follow.showsKeys ? TailFollowLogic.pillKeys : nil,
+                        onJump: jumpToLatest))
                     .arrives(.jumpPill)
             }
         }

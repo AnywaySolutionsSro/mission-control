@@ -17,15 +17,20 @@ struct SessionMoreButton: View {
     let session: SessionRowModel
     /// The host runs on this Mac: artifacts are revealed, not downloaded.
     let isLocal: Bool
+    /// The facts the header's line left out (SES1), shown at the top of the menu.
+    var folded: [String] = []
     @State private var isOpen = false
     @State private var panel: SessionMorePanel
     @State private var isShowingArtifacts = false
 
     /// `panel` is what the popover shows first (previews and tests; the menu otherwise).
-    init(model: AppModel, session: SessionRowModel, isLocal: Bool, panel: SessionMorePanel = .menu) {
+    init(
+        model: AppModel, session: SessionRowModel, isLocal: Bool, folded: [String] = [], panel: SessionMorePanel = .menu
+    ) {
         self.model = model
         self.session = session
         self.isLocal = isLocal
+        self.folded = folded
         _panel = State(initialValue: panel)
     }
 
@@ -71,7 +76,7 @@ struct SessionMoreButton: View {
                 portsTitle: PortsButton.title(count: portCount),
                 onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts, onRename: rename,
                 terminal: SessionMoreTerminal(isInTerminal: model.isInTerminal(session.id), perform: toggleTerminal),
-                onPanel: panelAction)
+                onPanel: panelAction, folded: folded)
         case .ports:
             PortsPopover(ports: model.ports, sessionIds: [session.id])
         }
@@ -159,9 +164,26 @@ struct SessionMoreMenu: View {
     /// Opens one of the session's panels; nil leaves them out (in a terminal, the agent's
     /// own TUI answers instead).
     var onPanel: ((SessionPanel) -> Void)?
+    /// The facts the header's line left out, one line each.
+    var folded: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
+            if !folded.isEmpty {
+                VStack(alignment: .leading, spacing: Metrics.xxs) {
+                    ForEach(folded, id: \.self) { line in
+                        Text(verbatim: line)
+                            .font(Typography.secondary)
+                            .foregroundStyle(Palette.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .padding(.horizontal, Metrics.sm)
+                .padding(.vertical, Metrics.xs)
+                .accessibilityElement(children: .combine)
+                Divider().padding(.vertical, Metrics.xxs)
+            }
             if let onRename {
                 MenuRow(
                     title: "Rename", detail: "Give it a name of your own (⌘⇧R)", symbol: "pencil",

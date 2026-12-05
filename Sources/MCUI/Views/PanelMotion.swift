@@ -123,3 +123,15 @@ struct HoldsWidth: ViewModifier {
         HeldWidth(width: width) { content }
     }
 }
+
+/// Adds a panel's width change to the one from further out (`PanelMotion.combined`). The
+/// outer change is read here, not by the view that applies this: that view is not drawn
+/// again on each step of an outer panel's move.
+struct AddsWidthChange: ViewModifier {
+    let inner: CGFloat?
+    @Environment(\.conversationWidthChange) private var outer
+
+    func body(content: Content) -> some View {
+        content.environment(\.conversationWidthChange, PanelMotion.combined(outer, inner))
+    }
+}

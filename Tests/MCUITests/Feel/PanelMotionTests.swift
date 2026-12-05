@@ -15,7 +15,12 @@ struct PanelMotionTests {
     typealias F = TimelineFixtures
     static let session = Fixtures.session("s-c333", project: "atelier", status: .working, age: 10, task: "Long read")
     static let other = Fixtures.session("s-d444", project: "atelier", status: .idle, age: 20, task: "Other errand")
-    static let size = CGSize(width: 1_200, height: 760)
+    /// 640 pt tall since SES1: the compact header and the gone Now card give the conversation
+    /// about 120 pt more height, and this keeps its viewport as tall as these tests were
+    /// written for. With a viewport about 130 pt taller (a 890 pt window before SES1 too), the
+    /// reading place comes back up to 38 pt off after the list goes and returns: a known
+    /// defect of the held width, to be fixed on its own.
+    static let size = CGSize(width: 1_200, height: 640)
     /// Long enough to wrap differently at every width the session takes.
     static let paragraph = String(repeating: "The quick brown fox reads the long conversation again. ", count: 9)
 

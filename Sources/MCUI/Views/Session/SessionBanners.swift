@@ -185,21 +185,24 @@ struct SessionBannerActions {
     }
 }
 
-/// The open session's banners, stacked above the conversation.
+/// The open session's notices (SES1), stacked above the conversation, one slim line each.
 struct SessionBanners: View {
     let banners: [SessionBanner]
     let agent: AgentKind
     let now: Date
     let actions: SessionBannerActions
-    /// Room under the last banner; none while there is no banner.
+    /// Room under the last notice; none while there is no notice.
     let trailingGap: CGFloat
+    /// A notice's ×: it goes until it changes.
+    var onDismiss: (SessionBanner) -> Void = { _ in }
 
     var body: some View {
-        VStack(spacing: Metrics.sm) {
+        VStack(spacing: Metrics.xs) {
             ForEach(banners) { banner in
                 SessionBannerRow(
                     banner: banner, agentName: AgentBadge.style(for: agent).label, now: now,
-                    button: actions.button(for: banner), secondary: actions.secondary(for: banner))
+                    button: actions.button(for: banner), secondary: actions.secondary(for: banner),
+                    onDismiss: { onDismiss(banner) })
                     .arrives(.banner)
             }
         }
@@ -207,38 +210,53 @@ struct SessionBanners: View {
     }
 }
 
+/// One notice on one line: its icon, its title and the start of its message, its button and
+/// ×. The whole text is the line's tooltip, and a click on the text shows all of it.
 struct SessionBannerRow: View {
     let banner: SessionBanner
     let agentName: String
     let now: Date
     let button: (title: String, key: String?, perform: () -> Void)?
-    var secondary: (title: String, perform: () -> Void)?
+    /// A second, quieter button (the MCP notice's **Don't ask for these**).
+    let secondary: (title: String, perform: () -> Void)?
+    let onDismiss: () -> Void
+    @State private var isExpanded: Bool
+
+    init(
+        banner: SessionBanner, agentName: String, now: Date, button: (title: String, key: String?, perform: () -> Void)?,
+        secondary: (title: String, perform: () -> Void)? = nil, onDismiss: @escaping () -> Void = {},
+        isExpanded: Bool = false
+    ) {
+        self.banner = banner
+        self.agentName = agentName
+        self.now = now
+        self.button = button
+        self.secondary = secondary
+        self.onDismiss = onDismiss
+        _isExpanded = State(initialValue: isExpanded)
+    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
         let tint = banner.isUrgent ? Palette.danger : Palette.warning
-        HStack(spacing: Metrics.md) {
+        HStack(spacing: Metrics.sm) {
             Image(systemName: banner.symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Metrics.xxs) {
-                Text(verbatim: banner.title(agentName: agentName))
-                    .font(Typography.bodyEmphasis)
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                Text(verbatim: banner.message(now: now))
-                    .font(Typography.secondary)
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: Metrics.md)
+            Button(action: toggle) { text }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help(fullText)
+                .accessibilityLabel(Text(verbatim: fullText))
+                .accessibilityHint(Text(verbatim: isExpanded ? "Shows one line" : "Shows the whole notice"))
+            Spacer(minLength: Metrics.sm)
             if let secondary {
                 Button(action: secondary.perform) {
                     PillLabel(title: secondary.title, symbol: nil, key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .quiet))
+                .controlSize(.small)
                 .focusable(false)
                 .fixedSize()
             }
@@ -247,16 +265,58 @@ struct SessionBannerRow: View {
                     PillLabel(title: button.title, symbol: nil, key: button.key)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
-                // A banner never takes the keyboard from the composer.
+                .controlSize(.small)
+                // A notice never takes the keyboard from the composer.
                 .focusable(false)
                 .fixedSize()
             }
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(IconButtonStyle(isOn: false))
+            .focusable(false)
+            .help("Put this notice away until it changes")
+            .accessibilityLabel(Text(verbatim: "Dismiss notice"))
         }
-        .padding(.horizontal, Metrics.lg)
-        .padding(.vertical, Metrics.sm + 2)
+        .padding(.leading, Metrics.md)
+        .padding(.trailing, Metrics.xs)
+        .padding(.vertical, Metrics.xxs)
+        .frame(minHeight: Metrics.controlHeight)
         .flatLayer(shape, fill: Layers.rail)
         .overlay(shape.strokeBorder(tint.opacity(0.35), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: banner.title(agentName: agentName)))
+    }
+
+    /// The title in bold, then the message: on one line, or all of it once expanded.
+    private var text: some View {
+        Text(Self.styled(title: banner.title(agentName: agentName), message: banner.message(now: now)))
+            .font(Typography.secondary)
+            .lineLimit(isExpanded ? nil : 1)
+            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: isExpanded)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+
+    /// The title in the primary ink and semibold, then the message in the secondary ink.
+    static func styled(title: String, message: String) -> AttributedString {
+        var head = AttributedString(title)
+        head.foregroundColor = Palette.textPrimary
+        head.inlinePresentationIntent = .stronglyEmphasized
+        var tail = AttributedString("  " + message)
+        tail.foregroundColor = Palette.textSecondary
+        return head + tail
+    }
+
+    /// "Title. Message", for the tooltip and VoiceOver.
+    var fullText: String {
+        banner.title(agentName: agentName) + ". " + banner.message(now: now)
+    }
+
+    func toggle() {
+        isExpanded.toggle()
     }
 }

@@ -155,9 +155,37 @@ struct KeyLegend: View {
 struct AreaHeader<Subtitle: View>: View {
     @Bindable var model: AppModel
     let title: String
+    /// One slim line (the Sessions page, SES1): the title and subtitle side by side.
+    var isCompact = false
     @ViewBuilder let subtitle: Subtitle
 
     var body: some View {
+        if isCompact {
+            compact
+        } else {
+            tall
+        }
+    }
+
+    private var compact: some View {
+        HStack(alignment: .center, spacing: Metrics.md) {
+            Text(verbatim: title)
+                .font(Typography.title.weight(.semibold))
+                .foregroundStyle(Palette.textPrimary)
+                .fixedSize()
+            subtitle
+                .font(Typography.secondary)
+                .lineLimit(1)
+            Spacer(minLength: Metrics.md)
+            SearchField(model: model)
+            NewSessionButton(model: model)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var tall: some View {
         HStack(alignment: .top, spacing: Metrics.lg) {
             VStack(alignment: .leading, spacing: Metrics.xs) {
                 Text(verbatim: title)
