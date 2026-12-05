@@ -178,6 +178,12 @@ struct BoundPresenceClientTests {
             .start(projectPath: "/p", mode: .bypass, agent: .claude, prompt: nil, conversationId: nil),
         ])
         #expect(ClientFeature.current.contains(.boundPresence))
+        // A prompt that needs Touch ID signs them too.
+        model.startSession(
+            projectPath: "/p", prompt: "read @/etc/hosts", permissionMode: .rules, model: "opus", effort: "high", isolation: .worktree)
+        await confirmed(model)
+        #expect(signer.signed.last == .startPrompt(
+            projectPath: "/p", mode: .rules, prompt: "read @/etc/hosts", isolation: .worktree, model: "opus", effort: "high"))
     }
 
     /// SEC4: a terminal shown again never reuses the proof its first attach spent.

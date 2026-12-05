@@ -126,21 +126,25 @@ extension AppModel {
     /// `.plan` are not (`PermissionMode.runNeedsPresence`, the host's rule too).
     /// A prompt the host would want a proof for (`TextPresence`: a mention outside the folder
     /// or of a secret, a command that writes the agent's configuration) is proven with the
-    /// prompt, the agent and the mode, the prompt shown in the Touch ID prompt. Otherwise, for
-    /// a host that checks it (`HostFeature.boundPresence`) the proof binds the mode, the agent,
-    /// the prompt and the conversation resumed; an older host checks the path and mode only.
+    /// prompt, the agent, the mode, the checkout, the model and the effort, the prompt shown in
+    /// the Touch ID prompt. Otherwise, for a host that checks it (`HostFeature.boundPresence`)
+    /// the proof binds the mode, the agent, the prompt, the conversation resumed, the checkout,
+    /// the model and the effort; an older host checks the path and mode only.
     func sendStart(
         projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
         isolation: SessionIsolation? = nil, model: String? = nil, effort: String? = nil,
         declined: (@MainActor () -> Void)? = nil, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
         if let prompt, TextPresence.needsPresence(prompt, agent: agent, base: projectPath, roots: [projectPath]) {
-            let statement = PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt)
+            let statement = PresenceStatement.startPrompt(
+                projectPath: projectPath, mode: mode, agent: agent, prompt: prompt, isolation: isolation, model: model, effort: effort)
             return sendProven(statement, reason: Self.textReason(prompt), declined: declined, make)
         }
         // The host may still want a proof (a link in the folder that leads out): kept to sign then.
         textStartResend = prompt.map {
-            (projectPath, $0, PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: $0), make)
+            let statement = PresenceStatement.startPrompt(
+                projectPath: projectPath, mode: mode, agent: agent, prompt: $0, isolation: isolation, model: model, effort: effort)
+            return (projectPath, $0, statement, make)
         }
         guard mode.runNeedsPresence else {
             onSend(make(nil))

@@ -50,7 +50,10 @@ extension HostEngine {
             // writes the agent's configuration: proven for the exact prompt, the agent and the
             // mode (SEC2).
             if let prompt, Self.textNeedsPresence(prompt, agent: agent ?? .claude, base: path, roots: [path]) {
-                return (.startPrompt(projectPath: path, mode: mode, agent: agent ?? .claude, prompt: prompt), proof)
+                let statement = PresenceStatement.startPrompt(
+                    projectPath: path, mode: mode, agent: agent ?? .claude, prompt: prompt, isolation: isolation, model: model,
+                    effort: effort)
+                return (statement, proof)
             }
             let run = StartRun(agent: agent ?? .claude, prompt: prompt, conversationId: nil, isolation: isolation, model: model, effort: effort)
             return Self.startStatement(path, mode, run, proof)

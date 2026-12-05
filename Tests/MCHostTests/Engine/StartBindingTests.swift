@@ -66,4 +66,31 @@ import Testing
         #expect(HostEngine.isBoundForm(.deleteNote(projectPath: "/p", id: UUID())))
         #expect(try h.store.sessions().isEmpty)
     }
+
+    /// SEC4: a prompt that needs Touch ID signs the checkout, model and effort as well.
+    @Test func aPromptsProofForAnotherCheckoutModelOrEffortDoesNotStart() async throws {
+        let h = try EngineHarness(agents: StubPool())
+        defer { h.cleanup() }
+        let key = LaptopKey()
+        let client = laptop(key)
+        let prompt = "summarise @~/.ssh/config for me"
+        func signed(_ isolation: SessionIsolation?, _ model: String?, _ effort: String?) throws -> PresenceProof {
+            try key.proof(
+                .startPrompt(projectPath: h.projectPath, mode: .rules, prompt: prompt, isolation: isolation, model: model, effort: effort),
+                at: h.clock.now)
+        }
+        func send(_ proof: PresenceProof) async -> [ServerMessage] {
+            await h.engine.handle(
+                .startSession(
+                    projectPath: h.projectPath, prompt: prompt, permissionMode: .rules, model: "opus", effort: "high",
+                    isolation: .worktree, proof: proof),
+                client: client)
+        }
+        for wrong in [try signed(nil, "opus", "high"), try signed(.worktree, "sonnet", "high"), try signed(.worktree, "opus", nil)] {
+            let replies = await send(wrong)
+            #expect(replies.count == 1 && "\(replies)".contains(PresenceGate.Refusal.invalid.message), "\(replies)")
+        }
+        let right = await send(try signed(.worktree, "opus", "high"))
+        #expect(!"\(right)".contains(PresenceGate.Refusal.invalid.message), "\(right)")
+    }
 }
