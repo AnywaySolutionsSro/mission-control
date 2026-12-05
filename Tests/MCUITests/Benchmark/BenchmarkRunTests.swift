@@ -27,7 +27,12 @@ struct BenchmarkRunTests {
 
         func open(session id: String) { opened.append(id) }
         func loadedRows(of id: String) -> Int? { rows[id] }
-        func toggleSessionList() { listToggles += 1 }
+        /// The app locks while the session list toggles (the owner's lock timer, mid-run).
+        var locksDuringList = false
+        func toggleSessionList() {
+            listToggles += 1
+            if locksDuringList { waitingFor = "the app to be unlocked" }
+        }
         func toggleSidebarPin() { pinToggles += 1 }
 
         func runDiagnostics(_ on: Bool, onSecond: (@MainActor (RenderProbe) -> Void)?) {
@@ -177,6 +182,23 @@ struct BenchmarkRunTests {
         let result = await Self.run(app, options: options, folder: folder)
         #expect(result.error == expected)
         #expect(app.quits == 1)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("result-t.json").path))
+    }
+
+    /// The app locking between phases ends the run with an error: nothing measured behind the
+    /// lock counts, later phases never start, and the result is still written and the app quit.
+    @Test(.timeLimit(.minutes(15))) func anAppThatLocksMidRunStopsTheRun() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (window, _) = BenchmarkWindowTests.window()
+        let app = FakeApp()
+        app.window = window
+        app.screens = [BenchmarkWindowTests.laptop]
+        app.locksDuringList = true
+        let result = await Self.run(app, folder: folder)
+        #expect(result.error == "stopped: the app is waiting for the app to be unlocked")
+        #expect(app.pinToggles == 0, "the sidebar phase never started")
+        #expect(app.quits == 1 && app.diagnostics == [true, false])
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("result-t.json").path))
     }
 }

@@ -86,8 +86,16 @@ final class ShellBenchmarkApp: BenchmarkApp {
     }
 
     func runDiagnostics(_ on: Bool, onSecond: (@MainActor (RenderProbe) -> Void)?) {
-        shell.diagnostics.onSecond = onSecond
-        shell.diagnostics.set(on: on || shell.settings.performanceDiagnostics)
+        let diagnostics: PerfDiagnostics = shell.diagnostics
+        diagnostics.onSecond = onSecond
+        // Restarted either way: a run's own probe never writes the diagnostics log, even when
+        // the owner's setting had the log going before the run; off puts the setting back.
+        diagnostics.set(on: false)
+        if on {
+            diagnostics.set(on: true, writesLog: false)
+        } else {
+            diagnostics.set(on: shell.settings.performanceDiagnostics)
+        }
     }
 
     var link: String { PerfDiagnostics.linkName(isRemote: shell.terminalHost != nil) }
