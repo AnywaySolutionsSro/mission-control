@@ -168,10 +168,14 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// Reads `ServerMessage.agentUsage`. An older client is not sent it, and keeps reading
     /// Claude's limits from `HostEvent.usage`.
     case agentUsage
+    /// Signs the SEC1 presence forms for a host that announces `HostFeature.boundPresence`
+    /// (note changes, the bound start). The host tells a client without it, whose request it
+    /// refuses for a missing or unmatched proof, to update Octopod on the laptop.
+    case boundPresence
 
     /// What a client built from this code announces.
     public static let current: Set<ClientFeature> = [
-        .structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas, .agentUsage,
+        .structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas, .agentUsage, .boundPresence,
     ]
 
     /// `current` as the `hello` carries it: raw values, sorted.

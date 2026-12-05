@@ -17,6 +17,35 @@ extension HostPaths {
         try install(source, at: installedRelay.path)
     }
 
+    /// What `installRelayFailingClosed(from:)` did.
+    public enum RelayInstall: Equatable, Sendable {
+        case installed, unchanged
+        /// It could not install (`reason`) and removed the copy that was there, if any: the
+        /// app's key reaches nothing until a later start installs it.
+        case removedStale(reason: String)
+        /// It could neither install nor remove what is at the path.
+        case failed(reason: String)
+    }
+
+    /// Installs `source` as `installRelay(from:)` does. When there is no source, or the
+    /// install fails, it removes the installed copy rather than leave an older relay serving
+    /// the app's key (fail closed, SEC4): the host then honours no relay hello, since none
+    /// comes from the installed binary.
+    public func installRelayFailingClosed(from source: URL?) -> RelayInstall {
+        let reason: String
+        if let source, FileManager.default.isExecutableFile(atPath: source.path) {
+            do {
+                return try installRelay(from: source) ? .installed : .unchanged
+            } catch {
+                reason = "\(error)"
+            }
+        } else {
+            reason = "the app holds no mc-relay"
+        }
+        guard unlink(installedRelay.path) == 0 || errno == ENOENT else { return .failed(reason: reason) }
+        return .removedStale(reason: reason)
+    }
+
     /// Writes `TmuxLockdown.config` to `tmuxConfig`, mode 0600, replacing whatever is there
     /// when it differs (so an edited file never survives a start). Refuses a symlink, a
     /// directory or another user's file at that path. Returns whether it wrote.

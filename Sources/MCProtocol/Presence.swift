@@ -147,10 +147,11 @@ public enum PresenceStatement: Equatable, Sendable {
     /// text or session never fits another.
     case message(sessionId: String, textHash: String)
     /// Starting a session in `projectPath` in `mode` (nil: the default) with a prompt that
-    /// needs a proof as a message would (`startPrompt(projectPath:mode:agent:prompt:)`). It
-    /// covers the mode and the agent too: a proof for one prompt, folder, mode or agent never
+    /// needs a proof as a message would (`startPrompt(projectPath:mode:agent:prompt:isolation:model:effort:)`).
+    /// It covers the mode, the agent and, in `runHash`, the checkout, model and effort too
+    /// (SEC4): a proof for one prompt, folder, mode, agent, checkout, model or effort never
     /// fits another.
-    case startPrompt(projectPath: String, mode: PermissionMode?, agent: AgentKind, promptHash: String)
+    case startPrompt(projectPath: String, mode: PermissionMode?, agent: AgentKind, promptHash: String, runHash: String)
 
     static let version = "mc-presence-1"
 
@@ -243,18 +244,21 @@ public enum PresenceStatement: Equatable, Sendable {
         case .trustFolder(let agent, let path): ["folder-trust", agent.rawValue, Self.hash(path)]
         case .mcpUse(let agent, let off, let namesHash): ["mcp-use", agent.rawValue, off ? "off" : "on", namesHash]
         case .message(let sessionId, let textHash): ["message", Self.hash(sessionId), textHash]
-        case .startPrompt(let projectPath, let mode, let agent, let promptHash):
-            ["start-prompt", mode?.rawValue ?? "default", agent.rawValue, Self.hash(projectPath), promptHash]
+        case .startPrompt(let projectPath, let mode, let agent, let promptHash, let runHash):
+            ["start-prompt", mode?.rawValue ?? "default", agent.rawValue, Self.hash(projectPath), promptHash, runHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
 
-    /// The start statement bound to what runs (SEC1 M1): the agent, the prompt (none is not
-    /// an empty one) and the conversation resumed, each after a NUL, hashed.
+    /// The start statement bound to what runs (SEC1 M1, SEC4): the agent, the prompt (none is
+    /// not an empty one), the conversation resumed, and the isolation, model and effort as the
+    /// request carries them (nil: the host's default), each after a NUL, hashed.
     public static func start(
-        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?
+        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
+        isolation: SessionIsolation? = nil, model: String? = nil, effort: String? = nil
     ) -> PresenceStatement {
         let fields = [agent.rawValue, prompt.map { "p" + $0 } ?? "-", conversationId.map { "c" + $0 } ?? "-"]
+            + runFields(isolation: isolation, model: model, effort: effort)
         return .start(projectPath: projectPath, mode: mode, bound: hash(fields.joined(separator: "\u{0}")))
     }
 
@@ -276,9 +280,22 @@ public enum PresenceStatement: Equatable, Sendable {
     /// The statement for starting a session in `projectPath` in `mode` with `prompt`, exactly
     /// as the client sends it, for `agent`.
     public static func startPrompt(
-        projectPath: String, mode: PermissionMode?, agent: AgentKind = .claude, prompt: String
+        projectPath: String, mode: PermissionMode?, agent: AgentKind = .claude, prompt: String,
+        isolation: SessionIsolation? = nil, model: String? = nil, effort: String? = nil
     ) -> PresenceStatement {
-        .startPrompt(projectPath: projectPath, mode: mode, agent: agent, promptHash: hash(prompt))
+        .startPrompt(
+            projectPath: projectPath, mode: mode, agent: agent, promptHash: hash(prompt),
+            runHash: runHash(isolation: isolation, model: model, effort: effort))
+    }
+
+    /// The checkout, model and effort a start request carries (nil: the host's default), each
+    /// after a NUL, hashed: the same fields the bound `start` signs.
+    static func runHash(isolation: SessionIsolation?, model: String?, effort: String?) -> String {
+        hash(runFields(isolation: isolation, model: model, effort: effort).joined(separator: "\u{0}"))
+    }
+
+    static func runFields(isolation: SessionIsolation?, model: String?, effort: String?) -> [String] {
+        [isolation.map { "i" + $0.rawValue } ?? "-", model.map { "m" + $0 } ?? "-", effort.map { "e" + $0 } ?? "-"]
     }
 
     /// The statement for a config change whose files will have `newHashes` (each file's

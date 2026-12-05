@@ -236,7 +236,12 @@ struct TerminalPane: View {
             case .refused(let message)?:
                 EmptyStateView(symbol: "exclamationmark.triangle", title: "Can’t open this session", message: message)
             case .proof(let proof)?:
+                // A proof is spent by the one attach it was made for: a terminal shown again
+                // (after it left the screen) asks for a new one, and a new proof is a new
+                // terminal view, never a reused one.
                 terminal(proof: proof)
+                    .id(proof.signature)
+                    .onDisappear { answer = nil }
             case .notNeeded?:
                 terminal(proof: nil)
             }

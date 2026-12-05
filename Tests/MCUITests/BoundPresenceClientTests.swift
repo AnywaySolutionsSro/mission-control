@@ -160,4 +160,65 @@ struct BoundPresenceClientTests {
         #expect(await render(.notNeeded, identity: identity).commands.first?.arguments.last?.hasSuffix("'=demo-1'") == true)
         #expect(await render(.refused("no"), identity: identity).commands.isEmpty)
     }
+
+    /// SEC4: the start proof signs the checkout, model and effort as they are sent.
+    @Test func aStartSignsItsCheckoutModelAndEffort() async {
+        let signer = FakePresenceSigner()
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        model.presenceSigner = signer
+        model.apply(.connected)
+        model.apply(hostFeatures: [.boundPresence])
+        model.startSession(projectPath: "/p", prompt: nil, permissionMode: .bypass, model: "opus", effort: "high", isolation: .worktree)
+        model.startSession(projectPath: "/p", prompt: nil, permissionMode: .bypass, isolation: .sameCheckout)
+        await confirmed(model)
+        #expect(signer.signed == [
+            .start(projectPath: "/p", mode: .bypass, agent: .claude, prompt: nil, conversationId: nil, isolation: .worktree, model: "opus", effort: "high"),
+            .start(projectPath: "/p", mode: .bypass, agent: .claude, prompt: nil, conversationId: nil),
+        ])
+        #expect(ClientFeature.current.contains(.boundPresence))
+        // A prompt that needs Touch ID signs them too.
+        model.startSession(
+            projectPath: "/p", prompt: "read @/etc/hosts", permissionMode: .rules, model: "opus", effort: "high", isolation: .worktree)
+        await confirmed(model)
+        #expect(signer.signed.last == .startPrompt(
+            projectPath: "/p", mode: .rules, prompt: "read @/etc/hosts", isolation: .worktree, model: "opus", effort: "high"))
+    }
+
+    /// SEC4: a terminal shown again never reuses the proof its first attach spent.
+    @Test func aTerminalShownAgainAsksForANewProof() async throws {
+        let identity = try #require(SSHIdentity(keyPath: "/k/id", knownHostsPath: "/k/known_hosts"))
+        let recorder = LaunchRecorder()
+        final class Count { var value = 0 }
+        let count = Count()
+        let pane = TerminalPane(sessionName: "demo-1", host: HostAddress("studio"))
+            .environment(\.terminalLauncher, recorder.launcher)
+            .environment(\.terminalSystem, Self.system)
+            .environment(\.terminalAccess, .app(identity))
+            .environment(\.terminalProver, TerminalProver { _ in
+                count.value += 1
+                return .proof(PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([UInt8(count.value)])))
+            })
+            .frame(width: 400, height: 200)
+        let controller = NSHostingController(rootView: pane)
+        let window = NSWindow(contentViewController: controller)
+        func settle(_ launches: Int) async {
+            for _ in 0..<100 where recorder.commands.count < launches {
+                controller.view.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        window.orderFront(nil)
+        await settle(1)
+        #expect(recorder.commands.map { $0.arguments.last } == ["attach demo-1 1800000000 AQ"])
+        // Off the screen and back: a new proof, a new attach.
+        window.contentViewController = nil
+        try? await Task.sleep(for: .milliseconds(100))
+        window.contentViewController = controller
+        await settle(2)
+        #expect(recorder.commands.map { $0.arguments.last } == ["attach demo-1 1800000000 AQ", "attach demo-1 1800000000 Ag"])
+        #expect(count.value == 2)
+        window.close()
+    }
 }

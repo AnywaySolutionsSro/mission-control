@@ -69,6 +69,14 @@ A terminal from before the update still runs that conversation, and Octopod won'
 
 If **End** says "the terminal session changed, so nothing was ended", the terminal was replaced since Octopod listed it; the banner now shows it as it is. Press **End** again.
 
+## "Update Octopod on this laptop"
+
+The Studio's Octopod is newer than the laptop's, and asks for Touch ID confirmations the laptop's copy cannot make. Three things then fail until you update Octopod on the laptop (see [Installing and updating](installing-and-updating.md)):
+
+- **The Studio's terminal doesn't show.** A session open in a terminal, or Claude's sign-in, ends with "mc-relay: this Studio needs Touch ID to show its terminal, which this laptop's Octopod cannot ask for. Update Octopod on this laptop."
+- **A note isn't saved, changed or deleted.** Adding, editing, checking or deleting a Supervisor note says "Not done: this Studio needs a newer Touch ID confirmation than this laptop's Octopod makes. Update Octopod on this laptop."
+- **A session in Accept edits or Allow everything doesn't start or resume**, with the same message.
+
 ## The terminal view doesn't open
 
 **Can’t open this session** says why:
@@ -77,7 +85,7 @@ If **End** says "the terminal session changed, so nothing was ended", the termin
 - "The app’s SSH key or the Studio’s pinned host key is missing": set them up again in Settings › Security.
 - The session's name isn't safe to pass to tmux, so the view stays closed. The conversation still works.
 
-On the laptop, the terminal also needs **Live terminal view** on the laptop's line on the Studio.
+On the laptop, the terminal also needs **Live terminal view** on the laptop's line on the Studio, and a Touch ID confirmation each time it shows. When the Studio refuses, the terminal ends with "mc-relay: the Studio refused this terminal:" and the Studio's reason, for example that the confirmation was already used or expired, or that the window is not one Octopod opened. Show the terminal again to confirm afresh.
 
 ## A port doesn't open on the laptop
 

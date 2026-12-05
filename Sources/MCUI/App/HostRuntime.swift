@@ -221,19 +221,18 @@ public final class HostRuntime {
     }
 
     /// `mc-relay` ships in the helper folder. The host folder's copy is the one the app key's
-    /// `authorized_keys` line names. A folder without it only logs.
+    /// `authorized_keys` line names. When it cannot be installed, the old copy is removed, so
+    /// the app's key reaches nothing rather than an older relay (fail closed).
     private func installRelay(from helpers: URL) {
-        let bundled = helpers.appendingPathComponent("mc-relay")
-        guard FileManager.default.isExecutableFile(atPath: bundled.path) else {
-            log("host: no mc-relay in \(helpers.lastPathComponent); the app's SSH key cannot be used")
-            return
-        }
-        do {
-            if try paths.installRelay(from: bundled) {
-                log("host: installed mc-relay at \(paths.installedRelay.path)")
-            }
-        } catch {
-            log("host: could not install mc-relay: \(error)")
+        switch paths.installRelayFailingClosed(from: helpers.appendingPathComponent("mc-relay")) {
+        case .installed:
+            log("host: installed mc-relay at \(paths.installedRelay.path)")
+        case .unchanged:
+            break
+        case .removedStale(let reason):
+            log("host: SECURITY: could not install mc-relay (\(reason)); removed the old copy, so the app's SSH key reaches nothing until it is installed")
+        case .failed(let reason):
+            log("host: SECURITY: could not install mc-relay (\(reason)) and could not remove what is at \(paths.installedRelay.path); the app's SSH key must not be used")
         }
     }
 

@@ -14,6 +14,9 @@ import MCProtocol
 public enum Relay {
     public static let refusedStatus: Int32 = 77
     public static let failedStatus: Int32 = 1
+    /// What an Octopod on the laptop from before SEC1 is told when it tries to attach.
+    public static let legacyAttachMessage =
+        "mc-relay: this Studio needs Touch ID to show its terminal, which this laptop's Octopod cannot ask for. Update Octopod on this laptop."
     /// Where tmux is on a Mac: Homebrew (Apple silicon, Intel), then a system install.
     public static let tmuxCandidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
 
@@ -53,15 +56,16 @@ public enum Relay {
         switch RelayRequest.classify(originalCommand: environment["SSH_ORIGINAL_COMMAND"]) {
         case .refused:
             return refuse("mc-relay: this key only opens Octopod", system)
+        case .legacyAttach:
+            return refuse(Self.legacyAttachMessage, system)
         case .attach(let session, let proof):
             guard let tmux = tmuxCandidates.first(where: system.isExecutable) else {
                 return fail("mc-relay: tmux is not installed on the host", system)
             }
-            guard RelayAttach.authorize(
+            if let refusal = RelayAttach.authorize(
                 window: session, proof: proof, config: config, connection: environment["SSH_CONNECTION"],
-                timeoutMs: system.forwardLimits.authorizationTimeoutMs)
-            else {
-                return refuse("mc-relay: the Studio did not allow this terminal; confirm it with Touch ID", system)
+                timeoutMs: system.forwardLimits.authorizationTimeoutMs) {
+                return refuse(refusal.message, system)
             }
             system.exec(tmux, ["tmux", "-L", RelayRequest.tmuxServer, "attach", "-t", "=" + session])
             return fail("mc-relay: could not start tmux", system)

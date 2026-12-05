@@ -36,8 +36,9 @@ public struct RelayConfig: Equatable, Sendable {
     }
 }
 
-/// What the client asked sshd to run (`SSH_ORIGINAL_COMMAND`), reduced to the two things
-/// the app's key may do. The text is only ever compared, never executed or passed to a shell.
+/// What the client asked sshd to run (`SSH_ORIGINAL_COMMAND`), reduced to the three things
+/// the app's key may do (the control channel, a proven attach, a port forward), or a refusal.
+/// The text is only ever compared, never executed or passed to a shell.
 public enum RelayRequest: Equatable, Sendable {
     /// Bridge stdin and stdout to the control socket.
     case control
@@ -46,6 +47,9 @@ public enum RelayRequest: Equatable, Sendable {
     case attach(session: String, proof: PresenceProof)
     /// Carry one TCP connection to this Studio port, once the host allows it (P2).
     case forward(port: Int)
+    /// The tmux attach an Octopod from before SEC1 sends: refused, with a message that says
+    /// to update Octopod on the laptop.
+    case legacyAttach
     case refused
 
     public static let tmuxServer = "mission-control"
@@ -60,15 +64,22 @@ public enum RelayRequest: Equatable, Sendable {
     static let maxSecondsDigits = 12
     static let maxSignatureCharacters = 128
     private static let signatureScalars = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".unicodeScalars)
+    /// What an Octopod from before SEC1 sends to attach, without a proof.
+    static let legacyAttachPrefixes = [
+        "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L \(tmuxServer) attach -t '=",
+        "tmux -L \(tmuxServer) attach -t '=",
+    ]
     /// What the laptop's `RelayPortForwarder` sends, before the port number.
     static let forwardPrefix = "forward "
     static let maxPortDigits = 5
     private static let nameScalars = Set("abcdefghijklmnopqrstuvwxyz0123456789-".unicodeScalars)
 
-    /// No command, or the app's `nc -U <socket>`, is the control channel. The app's exact
-    /// attach command with a session name of `[a-z0-9-]{1,64}` is the terminal. Everything
-    /// else (another program, extra words, shell syntax, another tmux command) is refused.
-    /// `forward <port>` with a plain decimal port in `SessionPort.range` is a forward.
+    /// No command, or the app's `nc -U <socket>`, is the control channel. `attach <window>
+    /// <seconds> <signature>`, with a window name of `[a-z0-9-]{1,64}`, is the terminal (the
+    /// host still checks the proof). An older app's exact tmux attach command is
+    /// `legacyAttach`. Everything else (another program, extra words, shell syntax, another
+    /// tmux command) is refused. `forward <port>` with a plain decimal port in
+    /// `SessionPort.range` is a forward.
     public static func classify(originalCommand: String?) -> RelayRequest {
         guard let command = originalCommand, !command.isEmpty else { return .control }
         if command.hasPrefix(forwardPrefix) {
@@ -79,6 +90,10 @@ public enum RelayRequest: Equatable, Sendable {
         }
         if command.hasPrefix(attachPrefix) {
             return attach(command.dropFirst(attachPrefix.count))
+        }
+        for prefix in legacyAttachPrefixes where command.hasPrefix(prefix) && command.hasSuffix("'") {
+            let name = String(command.dropFirst(prefix.count).dropLast())
+            return isValidSessionName(name) ? .legacyAttach : .refused
         }
         return .refused
     }

@@ -110,6 +110,7 @@ The same rule covers the free text of `runCommand` (a compact's instructions, a 
 - Every external process is started with an argument array, never a shell string.
 - Where a shell reads text anyway, the text is fixed or built from checked parts:
   - the remote command ssh sends (`nc -U '<socket>'`, the `attach <window> <seconds> <signature>` command, or the tmux attach command for an older host or the user's own key), quoted by `ShellQuote`;
+  - the attach proof travels in that remote command, so it is in ssh's argument list on the laptop (`ps` shows it to processes of the same user) and in `SSH_ORIGINAL_COMMAND` on the Studio (sshd may log it at verbose levels). It is no secret: it signs one window, is accepted once (the host's ledger), for 120 s, and only on a connection made with the app's key. A process that read it would already need that key, and would only reach the window the owner was opening;
   - `LoginShellPath`'s fixed script.
 - A prompt always follows `--`, so it can never be read as an option.
 - Every process has a deadline and an output cap (`SystemProcessRunner`).
