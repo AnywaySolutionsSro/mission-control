@@ -131,6 +131,7 @@ extension AppModel {
     /// the prompt and the conversation resumed; an older host checks the path and mode only.
     func sendStart(
         projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
+        isolation: SessionIsolation? = nil, model: String? = nil, effort: String? = nil,
         declined: (@MainActor () -> Void)? = nil, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
         if let prompt, TextPresence.needsPresence(prompt, agent: agent, base: projectPath, roots: [projectPath]) {
@@ -142,7 +143,9 @@ extension AppModel {
             return
         }
         let statement: PresenceStatement = hostBindsPresence
-            ? .start(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt, conversationId: conversationId)
+            ? .start(
+                projectPath: projectPath, mode: mode, agent: agent, prompt: prompt, conversationId: conversationId,
+                isolation: isolation, model: model, effort: effort)
             : .start(projectPath: projectPath, mode: mode)
         sendProven(statement, reason: Self.startReason, declined: declined, make)
     }

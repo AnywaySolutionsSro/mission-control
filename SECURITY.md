@@ -81,8 +81,14 @@ far to trust a session.
   laptop's fresh signature for that exact window, checked by the host before `mc-relay`
   starts tmux. The app's tmux server runs without a prefix key or any key binding, so an
   attached client can type into its pane and do nothing else. Treat a copy of that key as
-  read access to your sessions and the ability to send them messages, and revoke it
-  (Settings → Security) if a laptop is lost.
+  read access to your sessions and much of their control, and revoke it (Settings →
+  Security) if a laptop is lost. Without Touch ID, the key alone can still:
+  - send messages to sessions, and start sessions in **Ask** (`rules`) or **Plan** mode with
+    a prompt (a prompt that names a file outside the project or a secret needs Touch ID);
+  - approve requests that the rules cover (only requests the rules escalate need Touch ID);
+  - confirm a previewed git action (`confirmGitAction`: commit, push, merge and the like);
+  - interrupt sessions, end and retire them;
+  - reach a live session's dev-server port through a forward.
 - **"New device" alerts rely on `mc-relay` saying who connects.** The host accepts that
   announcement only from a process whose executable is its own installed `mc-relay`, so
   no other program (for example `nc -U`) can announce or pre-register a device. A process

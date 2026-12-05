@@ -152,7 +152,7 @@ The `relayHello` line tells the host the client's address (from `SSH_CONNECTION`
 
 ## Where the helpers come from
 
-`mc-relay` and `octopod-agentd` ship inside the app bundle next to the main executable (`HostRuntime.helperFolder`, `Sources/MCUI/App/HostRuntime.swift`). At start the host copies `mc-relay` to `bin/` in its folder (`HostPaths.installRelay`), and installs `octopod-agentd` for its build ([session-broker.md](session-broker.md)). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
+`mc-relay` and `octopod-agentd` ship inside the app bundle next to the main executable (`HostRuntime.helperFolder`, `Sources/MCUI/App/HostRuntime.swift`). At start the host copies `mc-relay` to `bin/` in its folder (`HostPaths.installRelay`), and installs `octopod-agentd` for its build ([session-broker.md](session-broker.md)). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated. When the copy cannot be installed (no `mc-relay` in the bundle, or the write fails), the host removes the old one (`HostPaths.installRelayFailingClosed`) and logs a `SECURITY` line: the app's key then reaches nothing, and no relay hello is honoured, rather than an older relay serving it.
 
 ## A permission request, end to end
 

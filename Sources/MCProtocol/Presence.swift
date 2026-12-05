@@ -249,12 +249,17 @@ public enum PresenceStatement: Equatable, Sendable {
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
 
-    /// The start statement bound to what runs (SEC1 M1): the agent, the prompt (none is not
-    /// an empty one) and the conversation resumed, each after a NUL, hashed.
+    /// The start statement bound to what runs (SEC1 M1, SEC4): the agent, the prompt (none is
+    /// not an empty one), the conversation resumed, and the isolation, model and effort as the
+    /// request carries them (nil: the host's default), each after a NUL, hashed.
     public static func start(
-        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?
+        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
+        isolation: SessionIsolation? = nil, model: String? = nil, effort: String? = nil
     ) -> PresenceStatement {
-        let fields = [agent.rawValue, prompt.map { "p" + $0 } ?? "-", conversationId.map { "c" + $0 } ?? "-"]
+        let fields = [
+            agent.rawValue, prompt.map { "p" + $0 } ?? "-", conversationId.map { "c" + $0 } ?? "-",
+            isolation.map { "i" + $0.rawValue } ?? "-", model.map { "m" + $0 } ?? "-", effort.map { "e" + $0 } ?? "-",
+        ]
         return .start(projectPath: projectPath, mode: mode, bound: hash(fields.joined(separator: "\u{0}")))
     }
 

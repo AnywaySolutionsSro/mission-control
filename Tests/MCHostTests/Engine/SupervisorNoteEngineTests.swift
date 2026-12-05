@@ -60,6 +60,7 @@ import Testing
         let key = LaptopKey()
         let laptop = ClientOutbox()
         laptop.setPresence(.remote(key: key.raw))
+        laptop.setFeatures(ClientFeature.current)
         let recorder = await rig.open(laptop)
         defer { recorder.stop() }
         let now = rig.harness.clock.now
@@ -98,6 +99,7 @@ import Testing
         let key = LaptopKey()
         let laptop = ClientOutbox()
         laptop.setPresence(.remote(key: key.raw))
+        laptop.setFeatures(ClientFeature.current)
         let now = rig.harness.clock.now
         func edit(_ proof: PresenceProof?) async -> [ServerMessage] {
             await rig.engine.handle(.editNote(id: id, text: "New words", proof: proof), client: laptop)
@@ -142,6 +144,7 @@ import Testing
         let key = LaptopKey()
         let laptop = ClientOutbox()
         laptop.setPresence(.remote(key: key.raw))
+        laptop.setFeatures(ClientFeature.current)
         let proof = try key.proof(.addNote(projectPath: rig.path, text: text), at: rig.harness.clock.now)
         for client in [nil, laptop] {
             #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: text, proof: proof), client: client)
@@ -182,5 +185,22 @@ import Testing
             #expect(await h.engine.handle(.deleteSupervisorNote(projectPath: h.projectPath, id: UUID()))
                 == [.error("supervisor not available")])
         }
+    }
+
+    /// SEC4: a laptop whose Octopod signs no note change is told to update it, not to confirm.
+    @Test(.timeLimit(.minutes(1))) func anOlderLaptopIsToldToUpdate() async throws {
+        let rig = try Rig()
+        defer { rig.harness.cleanup() }
+        let key = LaptopKey()
+        let old = ClientOutbox()
+        old.setPresence(.remote(key: key.raw))
+        let update = [ServerMessage.error(HostEngine.oldLaptopRefusal)]
+        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: "Keep it"), client: old) == update)
+        #expect(await rig.engine.handle(.confirmNote(id: UUID()), client: old) == update)
+        // A stale proof is not about the version: it says so.
+        let stale = try key.proof(.confirmNote(id: UUID()), at: rig.harness.clock.now.addingTimeInterval(-PresenceGate.maxAge - 1))
+        #expect(await rig.engine.handle(.confirmNote(id: UUID(), proof: stale), client: old)
+            == [.error(PresenceGate.Refusal.stale.message)])
+        #expect(await rig.supervisor.notes(projectPath: rig.path).isEmpty)
     }
 }

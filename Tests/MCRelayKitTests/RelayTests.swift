@@ -188,9 +188,20 @@ struct RelayRequestTests {
         }
     }
 
+    /// SEC4: an older laptop's tmux attach is told to update, never attached.
+    @Test func anOlderLaptopsAttachIsToldToUpdate() {
+        #expect(RelayRequest.classify(originalCommand:
+            "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L mission-control attach -t '=demo-a1b2c3'") == .legacyAttach)
+        #expect(RelayRequest.classify(originalCommand: "tmux -L mission-control attach -t '=x'") == .legacyAttach)
+        #expect(RelayRequest.classify(originalCommand: "tmux -L mission-control attach -t '=Bad'") == .refused)
+        let rig = RelayRig()
+        rig.installedTmux = ["/usr/bin/tmux"]
+        #expect(rig.run(["--socket", "/nowhere.sock"], command: "tmux -L mission-control attach -t '=x'") == Relay.refusedStatus)
+        #expect(rig.errors.drain() == Relay.legacyAttachMessage + "\n")
+        #expect(rig.executed.isEmpty)
+    }
+
     @Test(arguments: [
-        "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L mission-control attach -t '=demo-a1b2c3'",
-        "tmux -L mission-control attach -t '=x'",
         "attach demo 1800000000", "attach demo 1800000000 AAAA extra", "attach Demo 1800000000 AAAA",
         "attach demo 18000x0000 AAAA", "attach demo  AAAA", "attach demo 1234567890123 AAAA", "attach demo 1800000000 AA+A",
         "attach demo 1800000000 A", "attach demo 1800000000 \(String(repeating: "A", count: 129))", "attach  demo 1800000000 AAAA",
@@ -305,22 +316,30 @@ struct RelayTests {
         #expect(rig.errors.drain() == "mc-relay: tmux is not installed on the host\n")
     }
 
-    /// Fail closed: no host, a refusal, an answer for another window, or "not allowed".
+    /// Fail closed: no host, a refusal, an answer for another window, or "not allowed". The
+    /// host's reason reaches the laptop, made safe to print (SEC4).
     @Test func attachIsRefusedUnlessTheHostAllowsThisWindow() throws {
-        let refusal = "mc-relay: the Studio did not allow this terminal; confirm it with Touch ID\n"
+        let noAnswer = RelayAttach.Refusal.noAnswer.message + "\n"
+        let refused = "mc-relay: the Studio refused this terminal: "
         let rig = RelayRig()
         rig.installedTmux = ["/usr/bin/tmux"]
         let command = attachProof.relayAttachCommand(window: "demo")
         #expect(rig.run(["--socket", "/nowhere.sock"], command: command) == Relay.refusedStatus)
-        #expect(rig.errors.drain() == refusal)
-        let answers: [ServerMessage] = [
-            .error("Not done: confirm it with Touch ID on the laptop."), .attachAuthorized(window: "other", allowed: true),
-            .attachAuthorized(window: "demo", allowed: false),
+        #expect(rig.errors.drain() == noAnswer)
+        let long = String(repeating: "x", count: RelayAttach.maxReasonCharacters + 5)
+        let answers: [(String, String)] = [
+            (try reply(.error("Not done: that confirmation was already used.")), refused + "Not done: that confirmation was already used.\n"),
+            (try reply(.failure(HostError(.presenceRequired, message: "Not done:\u{1B}[2J confirm"))), refused + "Not done: [2J confirm\n"),
+            (try reply(.error(long)), refused + String(repeating: "x", count: RelayAttach.maxReasonCharacters) + "\n"),
+            (try reply(.attachAuthorized(window: "other", allowed: true)), noAnswer),
+            (try reply(.attachAuthorized(window: "demo", allowed: false)), refused + "it is not a window Octopod opened\n"),
+            (try reply(.pong(nonce: 1)), noAnswer),
+            ("not json\n", noAnswer),
         ]
-        for answer in answers {
+        for (line, refusal) in answers {
             let host = try FakeHost()
             defer { host.stop() }
-            host.serve(lines: 2, reply: try reply(answer))
+            host.serve(lines: 2, reply: line)
             // A rig of its own: draining closes the error pipe.
             let asked = RelayRig()
             asked.installedTmux = ["/usr/bin/tmux"]

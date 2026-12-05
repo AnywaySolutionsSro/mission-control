@@ -41,7 +41,7 @@ extension HostEngine {
                 return nil
             }
             return (.resume(sessionId: sessionId, mode: session.permissionMode), proof)
-        case .startSession(let path, let prompt, let mode, let agent, _, _, _, let proof, let origin, _):
+        case .startSession(let path, let prompt, let mode, let agent, let model, let effort, let isolation, let proof, let origin, _):
             // A proposal's brief starts an agent the supervisor described: a laptop proves it
             // for that brief's stored content, whatever its mode.
             if let origin, origin.proposalId != nil { return (try briefStatement(origin), proof) }
@@ -51,9 +51,11 @@ extension HostEngine {
             if let prompt, Self.textNeedsPresence(prompt, agent: agent ?? .claude, base: path, roots: [path]) {
                 return (.startPrompt(projectPath: path, mode: mode, agent: agent ?? .claude, prompt: prompt), proof)
             }
-            return Self.startStatement(path, mode, agent: agent ?? .claude, prompt: prompt, conversationId: nil, proof)
-        case .resumeConversation(let path, let agent, let conversationId, let mode, _, _, let proof):
-            return Self.startStatement(path, mode, agent: agent, prompt: nil, conversationId: conversationId, proof)
+            let run = StartRun(agent: agent ?? .claude, prompt: prompt, conversationId: nil, isolation: isolation, model: model, effort: effort)
+            return Self.startStatement(path, mode, run, proof)
+        case .resumeConversation(let path, let agent, let conversationId, let mode, let model, let effort, let proof):
+            let run = StartRun(agent: agent, prompt: nil, conversationId: conversationId, isolation: nil, model: model, effort: effort)
+            return Self.startStatement(path, mode, run, proof)
         case .authorizeAttach(let window, let proof):
             // Typing into an agent's own TUI on the Studio: a laptop proves it for this window.
             return (.attach(window: window), proof)
@@ -151,13 +153,26 @@ extension HostEngine {
         return "brief \(origin.briefIndex ?? 0)"
     }
 
-    /// Bound to the agent, the prompt and the conversation resumed (SEC1 M1).
+    /// What a start runs, as the request carries it (nil: the host's default).
+    struct StartRun {
+        let agent: AgentKind
+        let prompt: String?
+        let conversationId: String?
+        let isolation: SessionIsolation?
+        let model: String?
+        let effort: String?
+    }
+
+    /// Bound to the agent, the prompt, the conversation resumed (SEC1 M1), and the isolation,
+    /// model and effort (SEC4).
     private static func startStatement(
-        _ path: String, _ mode: PermissionMode?, agent: AgentKind, prompt: String?, conversationId: String?,
-        _ proof: PresenceProof?
+        _ path: String, _ mode: PermissionMode?, _ run: StartRun, _ proof: PresenceProof?
     ) -> (PresenceStatement, PresenceProof?)? {
         guard let mode, mode.runNeedsPresence else { return nil }
-        return (.start(projectPath: path, mode: mode, agent: agent, prompt: prompt, conversationId: conversationId), proof)
+        let statement = PresenceStatement.start(
+            projectPath: path, mode: mode, agent: run.agent, prompt: run.prompt, conversationId: run.conversationId,
+            isolation: run.isolation, model: run.model, effort: run.effort)
+        return (statement, proof)
     }
 
     /// Nil when `message` may be applied for `client`; otherwise the error to answer with.
@@ -179,12 +194,29 @@ extension HostEngine {
         guard let refusal = presence.check(proof, for: statement, from: connection, now: clock(), use: Self.proofUse(message))
         else { return nil }
         log("host: refused a request that needs presence from a remote client: \(refusal)")
+        // A laptop from before SEC1 signs no note change and the old start: say to update it.
+        if refusal == .missing || refusal == .invalid, Self.isBoundForm(statement),
+           client?.features.contains(.boundPresence) == false {
+            return .error(Self.oldLaptopRefusal)
+        }
         if case .setSessionMode(let sessionId, _, _) = message {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
         }
         if case .giveGrant = message { return .error(SupervisorService.grantPresence) }
         if case .startPrompt = statement { return .error(Self.textPresenceReason + " " + refusal.message) }
         return .error(refusal.message)
+    }
+
+    /// What a laptop whose Octopod does not sign the SEC1 forms is told.
+    static let oldLaptopRefusal =
+        "Not done: this Studio needs a newer Touch ID confirmation than this laptop's Octopod makes. Update Octopod on this laptop."
+
+    /// The statements a laptop signs only once it announces `ClientFeature.boundPresence`.
+    static func isBoundForm(_ statement: PresenceStatement) -> Bool {
+        switch statement {
+        case .start(_, _, _?), .addNote, .editNote, .confirmNote, .deleteNote: true
+        default: false
+        }
     }
 
     /// Nil when `client` may run the hook test of `messageId`; otherwise the refusal. A

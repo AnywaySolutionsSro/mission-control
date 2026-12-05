@@ -293,7 +293,24 @@ struct RelayRuntimeTests {
         let runtime = runtime(root, helpers: try bundle(root, relay: false), logged: logged)
         try await runtime.start()
         runtime.stop()
-        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: no mc-relay in bundle") } })
+        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: SECURITY: could not install mc-relay (the app holds no mc-relay)") } })
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
+    }
+
+    /// SEC4: an older relay left from before is removed when this app cannot install its own,
+    /// so the app's key reaches nothing rather than the old relay.
+    @Test func anOldRelayIsRemovedWhenTheNewOneCannotBeInstalled() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let old = try bundle(root, relay: true).appendingPathComponent("mc-relay")
+        try root.paths.installRelay(from: old)
+        try FileManager.default.removeItem(at: old)
+        #expect(FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
+        let logged = LogBox()
+        let runtime = runtime(root, helpers: try bundle(root, relay: false), logged: logged)
+        try await runtime.start()
+        runtime.stop()
+        #expect(logged.lines.withLock { $0.contains { $0.contains("removed the old copy") } })
         #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
     }
 
@@ -307,7 +324,7 @@ struct RelayRuntimeTests {
         let runtime = runtime(root, helpers: try bundle(root, relay: true), logged: logged)
         try await runtime.start()
         runtime.stop()
-        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: could not install mc-relay") } })
+        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: SECURITY: could not install mc-relay") && $0.contains("could not remove") } })
     }
 
     @Test func theCoordinatorAsksItsHostForClients() async throws {

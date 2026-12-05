@@ -12,8 +12,9 @@ extension HostEngine {
     /// Whether `window` is a terminal window Octopod opened and still holds open.
     func isAttachable(_ window: String) async -> Bool {
         guard Self.isBoundedSessionId(window) else { return false }
-        if let agent = AgentKind.allCases.first(where: { TerminalHandoff.signInWindow($0) == window }) {
-            return await handoff.signInIsOpen(agent) == true
+        // Only Claude signs in in a terminal (`TerminalHandoff.openSignIn`): its window alone.
+        if window == TerminalHandoff.signInWindow(.claude) {
+            return await handoff.signInIsOpen(.claude) == true
         }
         guard let sessions = try? store.sessions(),
               let session = sessions.first(where: { $0.name == window }), session.drive == .terminal

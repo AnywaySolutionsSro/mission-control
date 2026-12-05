@@ -199,3 +199,29 @@ private struct InstallRoot {
         #expect(!FileManager.default.fileExists(atPath: target.path + ".tmp"))
     }
 }
+
+/// SEC4: a relay that cannot be installed never leaves the old one serving the app's key.
+struct RelayInstallFailClosedTests {
+    @Test func aFailedInstallRemovesTheOldRelay() throws {
+        let root = try InstallRoot()
+        defer { root.cleanUp() }
+        let installed = root.paths.installedRelay.path
+        #expect(root.paths.installRelayFailingClosed(from: root.bundled) == .installed)
+        #expect(root.paths.installRelayFailingClosed(from: root.bundled) == .unchanged)
+        // No relay in the app: the old copy goes.
+        #expect(root.paths.installRelayFailingClosed(from: nil) == .removedStale(reason: "the app holds no mc-relay"))
+        #expect(!FileManager.default.fileExists(atPath: installed))
+        // Nothing there to remove is fine too.
+        #expect(root.paths.installRelayFailingClosed(from: root.bundled.appendingPathExtension("missing"))
+            == .removedStale(reason: "the app holds no mc-relay"))
+        // A copy that fails (a source over the limit): the old copy goes.
+        #expect(root.paths.installRelayFailingClosed(from: root.bundled) == .installed)
+        let huge = root.bundled.deletingLastPathComponent().appendingPathComponent("huge-relay")
+        FileManager.default.createFile(atPath: huge.path, contents: Data(count: HostPaths.maxHelperBytes + 1), attributes: [.posixPermissions: 0o755])
+        guard case .removedStale = root.paths.installRelayFailingClosed(from: huge) else { Issue.record("not removed"); return }
+        #expect(!FileManager.default.fileExists(atPath: installed))
+        // What cannot be removed (a directory at the path) is reported as failed.
+        try FileManager.default.createDirectory(atPath: installed + "/inside", withIntermediateDirectories: true)
+        guard case .failed = root.paths.installRelayFailingClosed(from: root.bundled) else { Issue.record("not failed"); return }
+    }
+}
