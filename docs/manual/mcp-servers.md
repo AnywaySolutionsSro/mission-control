@@ -147,8 +147,10 @@ Octopod's sessions, so it never asks you to sign in there.
   Octopod**, with no **Sign in**.
 - Every Claude session in Octopod then turns the server off: new sessions as they start,
   running ones at once. Turning the switch back on turns it back on in running sessions too.
-- Only Octopod changes. Claude's own settings stay as they are: the server is still there in
-  a terminal session and in claude.ai.
+- Octopod writes none of Claude's files. It uses Claude Code's own per-session switch for
+  the server, the one `/mcp` uses. It is not yet confirmed whether Claude Code also remembers
+  that switch for the project, so a terminal session there may find the server off too.
+  The server stays in claude.ai.
 - The choice is kept on the Studio, so it is the same on the Studio and the laptop. From the
   laptop the switch asks for Touch ID first.
 - Codex's list has no switch: Codex can turn a server off only in its own settings.

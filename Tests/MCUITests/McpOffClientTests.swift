@@ -263,6 +263,53 @@ struct McpOffClientTests {
         #expect(names == [Self.gmail, Self.drive] && !proof.signature.isEmpty)
     }
 
+    /// MCP3: a second click while Touch ID asks starts no second prompt.
+    @Test func aDoubleClickStartsOnePrompt() async {
+        let model = makeModel()
+        let signer = HeldSigner()
+        model.presenceSigner = signer
+        model.undoLifetime = .seconds(60)
+        model.apply(Self.needAuth([Self.gmail]))
+        model.dontAskForMcp(sessionId: Self.claude)
+        model.dontAskForMcp(sessionId: Self.claude)
+        for _ in 0..<200 where signer.prompts == 0 { await Task.yield() }
+        #expect(signer.prompts == 1 && model.mcpOff.asking)
+        signer.release()
+        await confirmed(model)
+        #expect(!model.mcpOff.asking && model.toast?.canUndo == true)
+        model.dismissToast()
+        #expect(offRequests == [.setMcpServersOff(agent: .claude, names: [Self.gmail], off: true, proof: offRequests.first?.mcpOffProof)])
+        #expect(offRequests.count == 1)
+    }
+
+    @Test func aDeclinedPromptLetsTheNextClickAskAgain() async {
+        let signer = FakePresenceSigner()
+        signer.declines = true
+        let model = makeModel(signer: signer)
+        model.apply(Self.needAuth([Self.gmail]))
+        model.dontAskForMcp(sessionId: Self.claude)
+        await confirmed(model)
+        #expect(!model.mcpOff.asking && offRequests.isEmpty)
+        model.dontAskForMcp(sessionId: Self.claude)
+        await confirmed(model)
+        #expect(signer.signed.count == 2)
+    }
+
+    /// MCP3: the refusal shows in the sheet on the tab of the agent it was for.
+    @Test func aRefusalLandsOnItsAgentsTab() {
+        let model = makeModel()
+        model.openMcpServers(projectPath: nil, agent: .codex)
+        model.setMcpServer(Self.gmail, use: false, agent: .claude)
+        let subject = HostErrorSubject(request: RequestName.setMcpServersOff, itemId: AgentKind.claude.rawValue)
+        model.apply(.failure(HostError(.failed, message: "The Studio couldn’t save its settings.", subject: subject)))
+        #expect(model.mcp.sheet?.agent == .claude && model.toast == nil)
+        #expect(model.mcp.notice == McpNotice(succeeded: false, text: "The Studio couldn’t save its settings."))
+        // A subject that names no agent stays on the tab that is open.
+        model.mcp.show(agent: .codex)
+        model.apply(.failure(HostError(.failed, message: "no", subject: HostErrorSubject(request: RequestName.setMcpServersOff, itemId: "unknown"))))
+        #expect(model.mcp.sheet?.agent == .codex && model.mcp.notice?.text == "no")
+    }
+
     @Test func theBannerOffersDontAskOnlyWhereItCanRun() {
         var ran = 0
         var actions = SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}, resume: {})
@@ -282,5 +329,12 @@ struct McpOffClientTests {
         #expect(opener.opened.isEmpty)
         model.openConnectorSettings()
         #expect(opener.opened == [URL(string: "https://claude.ai/settings/connectors")!])
+    }
+}
+
+extension ClientMessage {
+    /// The proof a `setMcpServersOff` carries.
+    var mcpOffProof: PresenceProof? {
+        if case .setMcpServersOff(_, _, _, let proof) = self { proof } else { nil }
     }
 }

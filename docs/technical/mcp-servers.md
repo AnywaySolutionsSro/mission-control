@@ -16,7 +16,9 @@ It never writes `~/.claude.json`, `.mcp.json` or `~/.codex/config.toml` itself.
 
 Turning a server off in Octopod ([Use in Octopod](#use-in-octopod)) writes no agent file
 either: the set is Octopod's own setting, and each Claude session turns the servers off with
-its own `mcp_toggle` control request.
+its own `mcp_toggle` control request. Whether Claude Code itself then remembers the choice
+per project (as interactive `/mcp` may, in `~/.claude.json`) is not confirmed: no fixture or
+note shows it either way (live check 5.16).
 
 ## Protocol
 
@@ -285,7 +287,8 @@ stop asking for a sign-in.
   `.catalog` event and `turnOffListed` after each `.mcp` event:
   - `askForMcpOff`: when any server of the agent is off, a launch that was not asked yet is
     asked for its servers once (`SessionCommand.mcpList`, Claude's `mcp_status`), right after
-    its first catalog, so the toggles can go before the first turn.
+    its first catalog, so the toggles can go before the first turn. If that request fails it
+    is logged and the next catalog of the launch asks once more (`McpOffAsked.listFailures`).
   - `turnOffListed`: each listed server that is in the set, not `disabled`, and not sent in
     this launch, gets `SessionCommand.mcpToggle(server:enabled: false)` (Claude's
     `mcp_toggle {serverName, enabled: false}`, `ClaudeOutbound.mcpToggle`), one after the
@@ -294,8 +297,11 @@ stop asking for a sign-in.
   - `ComposeState.mcpOff` keeps, per session, the launch (`SessionRegistry` generation) and
     what was asked (`McpOffAsked`). A new launch starts afresh; a toggle the agent refuses is
     logged by count and not tried again in that launch. It is forgotten with the session.
-- **Running sessions.** A change toggles the named servers (off, or `enabled: true` when back
-  on) in every running Claude session whose last list names them (`toggleRunning`).
+- **Running sessions.** A change applies to every running Claude session whose last list names
+  the servers (`toggleRunning`). Off skips a server the session already has `disabled` and
+  never records it as sent. Back on sends `enabled: true` only for servers that were in the set
+  and that Octopod turned off in that launch (`McpOffAsked.sent`); a server the user or Claude
+  turned off stays off, and turning on a name that was not off sends nothing.
 - Nothing is sent to a Codex session, a session in a terminal, or while a session's events
   are a replay (`mcpOffDriver`).
 - The log names counts and the agent, never a server name.
@@ -323,7 +329,10 @@ stop asking for a sign-in.
   **Don't ask for these** (`secondary(for:)`). `AppModel.dontAskForMcp(sessionId:)` takes the
   session's servers that need a sign-in, signs `mcpUse` for them, holds them
   (`showUndoToast`) and sends one `setMcpServersOff` when the toast goes; Undo releases them
-  and sends nothing; a Studio out of reach by then gets a toast and nothing is sent.
+  and sends nothing; a Studio out of reach by then gets a toast and nothing is sent. While its
+  Touch ID prompt is open a second click is ignored (`McpOffModel.asking`).
+- A refused `setMcpServersOff` with the sheet open shows in the sheet, on the tab of the agent
+  it was for (`AppModel.mcpOffFailed`); otherwise it is a toast.
 - The session's MCP panel gets the set (`SessionPanelSheet.mcpOff`, `McpPanel.offInOctopod`)
   and shows those rows dimmed as **Off in Octopod**, without **Sign in**.
 

@@ -2,14 +2,14 @@ import MCProtocol
 import SwiftUI
 
 /// A server's **Use in Octopod** switch in the MCP servers sheet (`AppModel.setMcpServer`).
-/// Off: every Octopod session of the agent turns the server off; the agent's own
-/// configuration is unchanged.
+/// Off: every Octopod session of the agent turns the server off with Claude Code's own
+/// per-session switch. Octopod writes none of Claude's files.
 struct McpUseSwitch: View {
     let isOn: Bool
     let onChange: (Bool) -> Void
 
     static let title = "Use in Octopod"
-    static let help = "Off: Octopod's sessions turn this server off and never ask you to sign in to it. The agent's own settings stay as they are."
+    static let help = "Off: Octopod's sessions turn this server off and never ask you to sign in to it. Octopod uses Claude Code's own per-session switch and writes none of its files."
 
     var body: some View {
         Toggle(isOn: Binding(get: { isOn }, set: onChange)) {

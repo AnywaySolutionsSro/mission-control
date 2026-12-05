@@ -221,8 +221,9 @@ extension HostEngine {
     @Test func onlyLiveSessionsThatListTheServerAreToggledAndACatalogAsksOnce() async throws {
         let quiet = ComposeAgent()
         quiet.greeting = [.catalog(Self.catalog()), .catalog(Self.catalog())]
+        quiet.outputs = [.mcpList: .mcp([])]
         let log = DriveLog()
-        let listing = Self.agent(listing: Self.servers([(Self.gmail, .disabled)]))
+        let listing = Self.agent(listing: Self.servers([(Self.gmail, .needsAuth)]))
         listing.outputs[.mcpToggle] = nil
         let drivers = ComposeDrivers([quiet, listing])
         let h = try await EngineHarness(scripts: [:], drivers: drivers.drivers, log: log.sink)
@@ -233,14 +234,69 @@ extension HostEngine {
         try h.addSession(id: "stored-only")
         let quietId = try await h.start()
         #expect(await eventually { Self.lists(quiet) == 1 })
-        try await h.start()
+        let listingId = try await h.start()
         #expect(await eventually { await h.engine.mcpOffAsked(quietId)?.listed == true })
+        #expect(await eventually { await h.engine.mcpOffAsked(listingId)?.listed == true && Self.lists(listing) >= 1 })
         // Two catalogs in one launch: asked once.
         #expect(Self.lists(quiet) == 1)
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail], off: true))
+        #expect(await eventually { log.contains("refused to turn 1 MCP server(s) off") })
         _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail], off: false))
-        // Back on, refused by the agent: logged, nothing else.
+        // Back on, refused by the agent too: logged, nothing else.
         #expect(await eventually { log.contains("refused to turn 1 MCP server(s) on") })
-        #expect(Self.toggles(quiet).isEmpty && Self.toggles(listing) == [.mcpToggle(server: Self.gmail, enabled: true)])
+        #expect(Self.toggles(quiet).isEmpty)
+        #expect(Self.toggles(listing) == [.mcpToggle(server: Self.gmail, enabled: false), .mcpToggle(server: Self.gmail, enabled: true)])
+    }
+
+    /// MCP3: back on re-enables only what Octopod turned off in that launch; off never touches a
+    /// server that is already off; a name that was not off turns nothing on.
+    @Test func onlyWhatOctopodTurnedOffIsTurnedBackOn() async throws {
+        let listing = Self.agent(listing: Self.servers([(Self.gmail, .needsAuth), (Self.drive, .disabled), ("files", .connected)]))
+        let h = try await Self.harness([listing])
+        defer { h.cleanup() }
+        let events = await h.subscribe()
+        let id = try await h.start()
+        #expect(await eventually { events.messages.contains { if case .sessionCatalog(let c) = $0 { !c.mcp.isEmpty } else { false } } })
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail, Self.drive], off: true))
+        #expect(await eventually { Self.toggles(listing) == [.mcpToggle(server: Self.gmail, enabled: false)] })
+        #expect(await h.engine.mcpOffAsked(id)?.sent == [Self.gmail])
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail, Self.drive], off: false))
+        #expect(await eventually { Self.toggles(listing).count == 2 })
+        #expect(Self.toggles(listing).last == .mcpToggle(server: Self.gmail, enabled: true))
+        // "files" was never off: turning it on sends nothing. The next change shows nothing came between.
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: ["files"], off: false))
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail], off: true))
+        #expect(await eventually { Self.toggles(listing).count == 3 })
+        #expect(Self.toggles(listing) == [
+            .mcpToggle(server: Self.gmail, enabled: false), .mcpToggle(server: Self.gmail, enabled: true),
+            .mcpToggle(server: Self.gmail, enabled: false),
+        ])
+    }
+
+    /// MCP3: a failed first `mcp_status` is logged and asked once more on the next catalog.
+    @Test func aFailedAskIsTriedOnceMoreOnTheNextCatalog() async throws {
+        let log = DriveLog()
+        let agent = ComposeAgent()
+        agent.greeting = [.catalog(Self.catalog())]
+        let drivers = ComposeDrivers([agent])
+        let h = try await EngineHarness(scripts: [:], drivers: drivers.drivers, log: log.sink)
+        defer { h.cleanup() }
+        try h.config.save(to: h.paths.config)
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail], off: true))
+        let id = try await h.start()
+        #expect(await eventually { await h.engine.mcpOffAsked(id)?.listFailures == 1 })
+        #expect(log.contains("asking a session for its MCP servers failed") && Self.lists(agent) == 1)
+        #expect(await h.engine.mcpOffAsked(id)?.listed == false)
+        agent.emit(.catalog(Self.catalog()))
+        #expect(await eventually { await h.engine.mcpOffAsked(id)?.listFailures == 2 })
+        let listed = await h.engine.mcpOffAsked(id)?.listed
+        #expect(Self.lists(agent) == 2 && listed == true)
+        // A third catalog asks no more.
+        agent.emit(.catalog(Self.catalog()))
+        agent.emit(.mcp(Self.servers([("files", .connected)])))
+        #expect(await eventually { await h.engine.mcpOffAsked(id) != nil && Self.lists(agent) == 2 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(Self.lists(agent) == 2)
     }
 
     @Test func aChangeReachesRunningSessionsThatListTheServer() async throws {
