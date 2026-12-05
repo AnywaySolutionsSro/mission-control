@@ -225,7 +225,7 @@ struct SessionActivityChip: View {
     let store: TimelineStore?
     let session: SessionRowModel
     /// The chip truncates its text to this width.
-    var maxWidth: CGFloat = Self.maxWidth
+    let maxWidth: CGFloat
 
     static let maxWidth: CGFloat = 220
 
