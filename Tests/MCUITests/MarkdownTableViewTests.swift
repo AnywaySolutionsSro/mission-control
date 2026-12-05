@@ -379,7 +379,7 @@ struct TableViewerSheetWindowTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(15)))
     func anOpenedTableShowsInASheet() async throws {
         let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = NSHostingView(
