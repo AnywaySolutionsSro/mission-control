@@ -11,6 +11,45 @@ extension AppModel {
     static let startReason = "start a session that does not ask before acting"
     static let commandReason = "run a command that changes what the agent may do or load"
     static let modeReason = "let the agent do more without asking"
+    static let noteAddReason = "save a note the Supervisor reads in every later run"
+    static let noteEditReason = "change a note the Supervisor reads in every later run"
+    static let noteConfirmReason = "vouch again for a note the Supervisor reads"
+    static let noteDeleteReason = "delete a note the Supervisor reads"
+
+    /// The Touch ID reason for attaching to the Studio window `window`: the exact action.
+    static func attachReason(_ window: String) -> String {
+        "type into the Studio terminal “\(window)”"
+    }
+
+    static let attachNoKeyMessage =
+        "This laptop has no approval key on the Studio, so it can’t show the Studio’s terminal. Set up access again in Settings › Security."
+
+    /// The proof a live terminal needs before it attaches to `window` through `mc-relay`: none
+    /// for an older host, else the person's Touch ID for exactly this window.
+    public func terminalProof(window: String) async -> TerminalProof {
+        guard hostBindsPresence else { return .notNeeded }
+        guard let signer = presenceSigner, signer.hasKey else { return .refused(Self.attachNoKeyMessage) }
+        guard let proof = await signer.sign(.attach(window: window), reason: Self.attachReason(window)) else {
+            return .refused(Self.presenceRefusedMessage)
+        }
+        return .proof(proof)
+    }
+
+    /// A host that checks the bound forms (SEC1): note changes, terminal attach, bound starts.
+    var hostBindsPresence: Bool { hostFeatures.contains(.boundPresence) }
+
+    /// Sends a note change: signed for a host that checks it (`HostFeature.boundPresence`), as
+    /// it is for an older one. `declined` runs when the person did not confirm.
+    func sendNoteChange(
+        _ statement: PresenceStatement, reason: String, declined: (@MainActor () -> Void)? = nil,
+        _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
+    ) {
+        guard hostBindsPresence else {
+            onSend(make(nil))
+            return
+        }
+        sendProven(statement, reason: reason, declined: declined, make)
+    }
 
     /// The Touch ID prompt for text that needs a proof: the exact text, so the person sees
     /// what they confirm.
@@ -87,20 +126,25 @@ extension AppModel {
     /// `.plan` are not (`PermissionMode.runNeedsPresence`, the host's rule too).
     /// A prompt the host would want a proof for (`TextPresence`: a mention outside the folder
     /// or of a secret, a command that writes the agent's configuration) is proven with the
-    /// prompt and the mode, the prompt shown in the Touch ID prompt.
+    /// prompt, the agent and the mode, the prompt shown in the Touch ID prompt. Otherwise, for
+    /// a host that checks it (`HostFeature.boundPresence`) the proof binds the mode, the agent,
+    /// the prompt and the conversation resumed; an older host checks the path and mode only.
     func sendStart(
-        projectPath: String, mode: PermissionMode, prompt: String? = nil, agent: AgentKind = .claude,
+        projectPath: String, mode: PermissionMode, agent: AgentKind, prompt: String?, conversationId: String?,
         declined: (@MainActor () -> Void)? = nil, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
         if let prompt, TextPresence.needsPresence(prompt, agent: agent, base: projectPath, roots: [projectPath]) {
-            let statement = PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, prompt: prompt)
+            let statement = PresenceStatement.startPrompt(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt)
             return sendProven(statement, reason: Self.textReason(prompt), declined: declined, make)
         }
         guard mode.runNeedsPresence else {
             onSend(make(nil))
             return
         }
-        sendProven(.start(projectPath: projectPath, mode: mode), reason: Self.startReason, declined: declined, make)
+        let statement: PresenceStatement = hostBindsPresence
+            ? .start(projectPath: projectPath, mode: mode, agent: agent, prompt: prompt, conversationId: conversationId)
+            : .start(projectPath: projectPath, mode: mode)
+        sendProven(statement, reason: Self.startReason, declined: declined, make)
     }
 
     /// Sends `runCommand`: signed when the command needs presence (`SessionCommand.needsPresence`),

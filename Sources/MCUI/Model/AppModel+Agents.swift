@@ -159,7 +159,9 @@ extension AppModel {
 
     func resume(projectPath: String, agent: AgentKind, conversationId: String, mode: PermissionMode) {
         awaitingStart = (projectPath, clock())
-        sendStart(projectPath: projectPath, mode: mode, declined: startDeclined) { proof in
+        sendStart(
+            projectPath: projectPath, mode: mode, agent: agent, prompt: nil, conversationId: conversationId, declined: startDeclined
+        ) { proof in
             .resumeConversation(
                 projectPath: projectPath, agent: agent, conversationId: conversationId, permissionMode: mode, proof: proof)
         }

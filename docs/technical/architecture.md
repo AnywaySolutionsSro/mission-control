@@ -142,7 +142,7 @@ Every field is validated to a closed alphabet before it is placed, so no input c
 | Request | Recognised as | What the relay does |
 |---|---|---|
 | `control` | No command, or `nc -U <socket>` | Writes `relayHello`, then copies bytes between ssh and the control socket (`RelayBridge`) |
-| `attach(session:)` | The app's exact `tmux -L mission-control attach -t '=<name>'`, with a name of `[a-z0-9-]{1,64}` | Replaces itself with `tmux attach` to that one session |
+| `attach(session:proof:)` | `attach <window> <unix-seconds> <signature-base64url>`, with a name of `[a-z0-9-]{1,64}` and the laptop's presence signature over `PresenceStatement.attach(window:)`. The older `tmux -L mission-control attach -t '=<name>'` is refused | Writes `relayHello` and `authorizeAttach(window:proof:)` on the control socket, reads one line, and only on `attachAuthorized(window:allowed: true)` closes it and replaces itself with `tmux attach` to that one window (`Relay.swift`, `RelayAttach.swift`). Any other answer, or none in time, refuses. See [presence-and-phone.md](presence-and-phone.md#terminal-attach) |
 | `forward(port:)` | `forward <port>`, a plain decimal in 1024…65535 | Asks the host, then carries one TCP connection to the Studio's loopback (`RelayForward`) |
 | `refused` | Anything else | Prints "this key only opens Octopod" and exits with status 77 |
 

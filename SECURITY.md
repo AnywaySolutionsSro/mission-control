@@ -60,8 +60,9 @@ far to trust a session.
   after Touch ID or your password; its public half goes onto the Studio's
   `authorized_keys` line with the SSH key (`mc-relay --presence`). On a connection that
   came through that line, the host applies an approval of a request the rules escalated,
-  and a session that accepts edits or runs without asking only with a fresh signature (two
-  minutes, used once) over exactly that request. A copied SSH key, a
+  a session that accepts edits or runs without asking, a change to the Supervisor's notes,
+  and a terminal attach only with a fresh signature (two minutes, used once) over exactly
+  that request. A copied SSH key, a
   process riding the laptop's ssh connection, or anyone on a laptop whose line has no
   approval key cannot make one. Ordinary approvals ("not covered by rules") and denials
   need no proof; the app lock and "ask again before approving" still guard them in the
@@ -75,11 +76,13 @@ far to trust a session.
   window, and re-pinning the Studio or going back to your own SSH keys asks for Touch ID.
 - **The app's SSH key has no passphrase** (it must work unattended) and is restricted on
   the Studio instead: it can only run `mc-relay`, which bridges to the control socket,
-  attaches to one of the app's own tmux sessions (a session opened in a terminal, or a
-  sign-in window), or carries a live session's dev-server port. The app's tmux server runs
-  without a prefix key or any key binding, so an attached client can type into its pane and
-  do nothing else. Treat a copy of that key as access to
-  your sessions, and revoke it (Settings → Security) if a laptop is lost.
+  attaches to a tmux window Octopod itself opened (a session opened in a terminal, or the
+  Claude sign-in window), or carries a live session's dev-server port. An attach needs the
+  laptop's fresh signature for that exact window, checked by the host before `mc-relay`
+  starts tmux. The app's tmux server runs without a prefix key or any key binding, so an
+  attached client can type into its pane and do nothing else. Treat a copy of that key as
+  read access to your sessions and the ability to send them messages, and revoke it
+  (Settings → Security) if a laptop is lost.
 - **"New device" alerts rely on `mc-relay` saying who connects.** The host accepts that
   announcement only from a process whose executable is its own installed `mc-relay`, so
   no other program (for example `nc -U`) can announce or pre-register a device. A process

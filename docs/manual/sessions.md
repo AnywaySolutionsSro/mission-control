@@ -132,7 +132,7 @@ Its parts fold away with their headers:
 
 - An idle session opens at once.
 - While the agent works, a bar asks **Interrupt and open in a terminal?** first: "The agent is working. Opening the terminal stops its current step; the conversation is kept." Press **Interrupt and open** (or ⌘T again, after a moment: a second press straight away, or a held key, does nothing), or **Cancel** (Escape). The question closes after 5 seconds, or when you switch session.
-- From the laptop it asks for Touch ID, for exactly this session and whether it interrupts.
+- From the laptop it asks for Touch ID, for exactly this session and whether it interrupts. Showing the terminal then asks for Touch ID once more, for that terminal: the Studio lets the laptop type into it only with that confirmation. Each time the laptop shows the terminal again (after switching away, say), it asks again.
 - Until the Studio has done it, the session stays as it is and ⌘T does nothing more. If the Studio refuses, or doesn't answer in 15 seconds, you can press it again.
 - ⌘T does nothing while a sheet (a panel, New session, Review, a sign-in) is open.
 - A session that has had no turn yet has no conversation to open: send a message first.
@@ -145,7 +145,7 @@ While the conversation is in the terminal, the session shows the terminal live, 
 
 ![A session open in a terminal](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/terminalStateShowsTheTerminalAndTheReturnBar.handoff-terminal-light.png)
 
-If the terminal can't open, it says **Can’t open this session** and why: tmux isn't installed, the app's key or pinned host key is missing, or the session's name isn't safe to pass to tmux.
+If the terminal can't open, it says **Can’t open this session** and why: tmux isn't installed, the app's key or pinned host key is missing, the session's name isn't safe to pass to tmux, or, on the laptop, the Touch ID confirmation was cancelled. If the Studio refuses the confirmation, the terminal closes with the relay's message.
 
 ## Panels
 

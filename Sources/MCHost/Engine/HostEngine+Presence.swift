@@ -16,9 +16,11 @@ extension HostEngine {
     /// undoing a doctor's config change, giving a standing grant, carrying out a proposed
     /// plan, note or note retirement (bound to the stored action), running a previewed MCP
     /// server change (bound to its commands), a start whose prompt needs a proof as a laptop's
-    /// message would (`TextPresence`, bound to the prompt and mode), turning MCP servers off in Octopod or back on
-    /// (bound to the names), and asking Codex to trust a folder (bound to the
-    /// agent and the folder). A doctor's
+    /// message would (`TextPresence`, bound to the prompt, the agent and the mode), turning MCP
+    /// servers off in Octopod or back on (bound to the names), asking Codex to trust a folder
+    /// (bound to the agent and the folder), attaching to a Studio terminal window (bound to the
+    /// window), and saving, editing, confirming or deleting a note (bound to the note and its
+    /// text). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -44,13 +46,26 @@ extension HostEngine {
             // for that brief's stored content, whatever its mode.
             if let origin, origin.proposalId != nil { return (try briefStatement(origin), proof) }
             // A prompt that names a file outside the folder or a secret, or runs a command that
-            // writes the agent's configuration: proven for the exact prompt, and the mode (SEC2).
+            // writes the agent's configuration: proven for the exact prompt, the agent and the
+            // mode (SEC2).
             if let prompt, Self.textNeedsPresence(prompt, agent: agent ?? .claude, base: path, roots: [path]) {
-                return (.startPrompt(projectPath: path, mode: mode, prompt: prompt), proof)
+                return (.startPrompt(projectPath: path, mode: mode, agent: agent ?? .claude, prompt: prompt), proof)
             }
-            return Self.startStatement(path, mode, proof)
-        case .resumeConversation(let path, _, _, let mode, _, _, let proof):
-            return Self.startStatement(path, mode, proof)
+            return Self.startStatement(path, mode, agent: agent ?? .claude, prompt: prompt, conversationId: nil, proof)
+        case .resumeConversation(let path, let agent, let conversationId, let mode, _, _, let proof):
+            return Self.startStatement(path, mode, agent: agent, prompt: nil, conversationId: conversationId, proof)
+        case .authorizeAttach(let window, let proof):
+            // Typing into an agent's own TUI on the Studio: a laptop proves it for this window.
+            return (.attach(window: window), proof)
+        case .addSupervisorNote(let path, let text, let proof):
+            // A note is durable memory every later run reads (SEC1 I3), as a proposed one is.
+            return (.addNote(projectPath: path, text: text), proof)
+        case .editNote(let id, let text, let proof):
+            return (.editNote(id: id, text: text), proof)
+        case .confirmNote(let id, let proof):
+            return (.confirmNote(id: id), proof)
+        case .deleteSupervisorNote(let path, let id, let proof):
+            return (.deleteNote(projectPath: path, id: id), proof)
         case .addProjectSource(let path, let kind, let depth, _, let proof):
             return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
         case .removeProjectSource(let path, let proof):
@@ -136,11 +151,13 @@ extension HostEngine {
         return "brief \(origin.briefIndex ?? 0)"
     }
 
+    /// Bound to the agent, the prompt and the conversation resumed (SEC1 M1).
     private static func startStatement(
-        _ path: String, _ mode: PermissionMode?, _ proof: PresenceProof?
+        _ path: String, _ mode: PermissionMode?, agent: AgentKind, prompt: String?, conversationId: String?,
+        _ proof: PresenceProof?
     ) -> (PresenceStatement, PresenceProof?)? {
         guard let mode, mode.runNeedsPresence else { return nil }
-        return (.start(projectPath: path, mode: mode), proof)
+        return (.start(projectPath: path, mode: mode, agent: agent, prompt: prompt, conversationId: conversationId), proof)
     }
 
     /// Nil when `message` may be applied for `client`; otherwise the error to answer with.

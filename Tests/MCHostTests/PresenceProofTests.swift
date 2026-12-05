@@ -110,11 +110,13 @@ struct LaptopKey {
         #expect(await h.engine.handle(trust, client: client) == [.error(HostEngine.structuredUnavailable)])
         #expect(try await h.engine.presenceStatement(for: trust) == nil)
         // A proof for a bypass session in another project does not start this one.
-        let elsewhere = try laptop.proof(.start(projectPath: "/elsewhere", mode: .bypass), at: h.clock.now)
+        let elsewhere = try laptop.proof(
+            .start(projectPath: "/elsewhere", mode: .bypass, agent: .claude, prompt: nil, conversationId: nil), at: h.clock.now)
         let wrong = ClientMessage.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .bypass, proof: elsewhere)
         #expect(await h.engine.handle(wrong, client: client) == [.error(PresenceGate.Refusal.invalid.message)])
         // Proven: the request reaches the engine.
-        let proof = try laptop.proof(.start(projectPath: h.projectPath, mode: .bypass), at: h.clock.now)
+        let proof = try laptop.proof(
+            .start(projectPath: h.projectPath, mode: .bypass, agent: .claude, prompt: nil, conversationId: nil), at: h.clock.now)
         let proven = ClientMessage.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .bypass, proof: proof)
         #expect(await h.engine.handle(proven, client: client) != [.error(PresenceGate.Refusal.invalid.message)])
         // The same proof again is a replay.

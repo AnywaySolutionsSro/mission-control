@@ -70,7 +70,7 @@ extension AppModel {
     public func saveProposedNote(messageId: UUID) {
         guard let page = projectPage, let proposal = page.noteProposal(messageId), canSaveNote(proposal, on: page) else { return }
         page.markSaving(proposal.text)
-        onSend(.addSupervisorNote(projectPath: page.projectPath, text: proposal.text))
+        sendAddNote(proposal.text, on: page)
     }
 
     /// Connected, a project note drawn whole, and nothing on the page blocks it.
@@ -84,7 +84,16 @@ extension AppModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let page = projectPage, canAddNote(trimmed, on: page) else { return }
         page.markSaving(trimmed)
-        onSend(.addSupervisorNote(projectPath: page.projectPath, text: trimmed))
+        sendAddNote(trimmed, on: page)
+    }
+
+    /// Sends `text` as a note of `page`'s project, signed for a host that checks it; a
+    /// declined confirmation lets the note be sent again.
+    func sendAddNote(_ text: String, on page: ProjectPageStore) {
+        let path = page.projectPath
+        sendNoteChange(.addNote(projectPath: path, text: text), reason: Self.noteAddReason, declined: { page.noteSaveFailed(path: nil) }) { proof in
+            .addSupervisorNote(projectPath: path, text: text, proof: proof)
+        }
     }
 
     /// Connected, not empty, within `SupervisorNoteLimits.maxBytes`, and not blocked.
@@ -96,6 +105,9 @@ extension AppModel {
     /// Deletes a note the page lists. The list keeps it until the host's state drops it.
     public func deleteNote(_ id: UUID) {
         guard connection == .connected, let page = projectPage, page.notes.contains(where: { $0.id == id }) else { return }
-        onSend(.deleteSupervisorNote(projectPath: page.projectPath, id: id))
+        let path = page.projectPath
+        sendNoteChange(.deleteNote(projectPath: path, id: id), reason: Self.noteDeleteReason) { proof in
+            .deleteSupervisorNote(projectPath: path, id: id, proof: proof)
+        }
     }
 }

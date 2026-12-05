@@ -4,7 +4,8 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// S8: the engine hands both notes messages to the supervisor; neither needs a presence proof.
+/// S8: the engine hands both notes messages to the supervisor. From a laptop each note change
+/// needs a presence proof bound to the note and its text (SEC1 I3).
 @Suite struct SupervisorNoteEngineTests {
     struct Rig {
         let harness: EngineHarness
@@ -53,21 +54,70 @@ import Testing
         #expect(recorder.messages.compactMap(\.projectStateValue).last?.notes == [])
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRemoteClientNeedsNoProofButAnUnknownProjectIsRefused() async throws {
+    @Test(.timeLimit(.minutes(1))) func aLaptopNeedsAProofForEachNoteChangeAndAnUnknownProjectIsRefused() async throws {
         let rig = try Rig()
         defer { rig.harness.cleanup() }
+        let key = LaptopKey()
         let laptop = ClientOutbox()
-        laptop.setPresence(.remote(key: nil))
+        laptop.setPresence(.remote(key: key.raw))
         let recorder = await rig.open(laptop)
         defer { recorder.stop() }
-        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: "Keep it"), client: laptop) == [])
-        let id = try #require(await rig.supervisor.notes(projectPath: rig.path).first?.id)
-        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: "/nope", text: "x"), client: laptop)
-            == [.error("unknown project")])
-        #expect(await rig.engine.handle(.deleteSupervisorNote(projectPath: "/nope", id: id), client: laptop)
-            == [.error("unknown project")])
-        #expect(await rig.engine.handle(.deleteSupervisorNote(projectPath: rig.path, id: id), client: laptop) == [])
+        let now = rig.harness.clock.now
+        func add(_ text: String, _ proof: PresenceProof?, path: String? = nil) async -> [ServerMessage] {
+            await rig.engine.handle(.addSupervisorNote(projectPath: path ?? rig.path, text: text, proof: proof), client: laptop)
+        }
+        // A copied key: no proof. A proof for other words. Neither stores anything.
+        #expect(await add("Keep it", nil) == [.error(PresenceGate.Refusal.missing.message)])
+        let other = try key.proof(.addNote(projectPath: rig.path, text: "Keep that"), at: now)
+        #expect(await add("Keep it", other) == [.error(PresenceGate.Refusal.invalid.message)])
         #expect(await rig.supervisor.notes(projectPath: rig.path).isEmpty)
+        let proof = try key.proof(.addNote(projectPath: rig.path, text: "Keep it"), at: now)
+        #expect(await add("Keep it", proof) == [])
+        // The same proof again is a replay.
+        #expect(await add("Keep it", proof) == [.error(PresenceGate.Refusal.replayed.message)])
+        let id = try #require(await rig.supervisor.notes(projectPath: rig.path).first?.id)
+        #expect(await add("x", try key.proof(.addNote(projectPath: "/nope", text: "x"), at: now), path: "/nope") == [.error("unknown project")])
+        func delete(_ path: String, _ proof: PresenceProof?) async -> [ServerMessage] {
+            await rig.engine.handle(.deleteSupervisorNote(projectPath: path, id: id, proof: proof), client: laptop)
+        }
+        #expect(await delete(rig.path, nil) == [.error(PresenceGate.Refusal.missing.message)])
+        #expect(await delete(rig.path, try key.proof(.deleteNote(projectPath: rig.path, id: UUID()), at: now))
+            == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(await delete("/nope", try key.proof(.deleteNote(projectPath: "/nope", id: id), at: now)) == [.error("unknown project")])
+        #expect(await rig.supervisor.notes(projectPath: rig.path).count == 1)
+        #expect(await delete(rig.path, try key.proof(.deleteNote(projectPath: rig.path, id: id), at: now)) == [])
+        #expect(await rig.supervisor.notes(projectPath: rig.path).isEmpty)
+    }
+
+    /// The memory view's edit and check, from a laptop: bound to the note and the new text.
+    @Test(.timeLimit(.minutes(1))) func aLaptopNeedsAProofToEditOrConfirmANote() async throws {
+        let rig = try Rig()
+        defer { rig.harness.cleanup() }
+        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: "Old words")) == [])
+        let id = try #require(await rig.supervisor.notes(projectPath: rig.path).first?.id)
+        let key = LaptopKey()
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: key.raw))
+        let now = rig.harness.clock.now
+        func edit(_ proof: PresenceProof?) async -> [ServerMessage] {
+            await rig.engine.handle(.editNote(id: id, text: "New words", proof: proof), client: laptop)
+        }
+        #expect(await edit(nil) == [.error(PresenceGate.Refusal.missing.message)])
+        #expect(await edit(try key.proof(.editNote(id: id, text: "Other words"), at: now)) == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(await edit(try key.proof(.confirmNote(id: id), at: now)) == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(await rig.supervisor.notes(projectPath: rig.path).map(\.text) == ["Old words"])
+        let proof = try key.proof(.editNote(id: id, text: "New words"), at: now)
+        #expect(await edit(proof) != [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(await rig.supervisor.notes(projectPath: rig.path).map(\.text) == ["New words"])
+        #expect(await edit(proof) == [.error(PresenceGate.Refusal.replayed.message)])
+        func confirm(_ proof: PresenceProof?) async -> [ServerMessage] {
+            await rig.engine.handle(.confirmNote(id: id, proof: proof), client: laptop)
+        }
+        #expect(await confirm(nil) == [.error(PresenceGate.Refusal.missing.message)])
+        #expect(await confirm(try key.proof(.confirmNote(id: UUID()), at: now)) == [.error(PresenceGate.Refusal.invalid.message)])
+        let confirmed = try key.proof(.confirmNote(id: id), at: now)
+        #expect(await confirm(confirmed) != [.error(PresenceGate.Refusal.missing.message)])
+        #expect(await confirm(confirmed) == [.error(PresenceGate.Refusal.replayed.message)])
     }
 
     @Test(.timeLimit(.minutes(1))) func aNoteOverItsLimitIsRefusedBeforeTheStore() async throws {
@@ -89,10 +139,12 @@ import Testing
     func aSecretIsRefusedWhoeverSendsIt(_ text: String) async throws {
         let rig = try Rig()
         defer { rig.harness.cleanup() }
+        let key = LaptopKey()
         let laptop = ClientOutbox()
-        laptop.setPresence(.remote(key: nil))
+        laptop.setPresence(.remote(key: key.raw))
+        let proof = try key.proof(.addNote(projectPath: rig.path, text: text), at: rig.harness.clock.now)
         for client in [nil, laptop] {
-            #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: text), client: client)
+            #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: text, proof: proof), client: client)
                 == [.error("that looks like a secret")])
         }
         #expect(await rig.supervisor.notes(projectPath: rig.path).isEmpty)

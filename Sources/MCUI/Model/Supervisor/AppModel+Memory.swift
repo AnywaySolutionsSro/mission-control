@@ -93,15 +93,17 @@ extension AppModel {
 
     /// The user can change notes now: the link is up and the host takes note edits.
     public var canEditMemory: Bool {
-        connection == .connected && ClientMessage.confirmNote(id: UUID()).isServed(by: hostFeatures)
+        connection == .connected && ClientMessage.confirmNote(id: UUID(), proof: nil).isServed(by: hostFeatures)
     }
 
     /// Return on a note marked "check": the user vouches for it again, sent once.
     public func confirmNote(_ note: MemoryNoteModel) {
         let memory = supervisorPage.memory
-        guard !memory.confirming.contains(note.id), memoryNotes.contains(note),
-              sendAssistant(.confirmNote(id: note.id)) else { return }
+        guard !memory.confirming.contains(note.id), memoryNotes.contains(note), canEditMemory else { return }
         memory.confirming.insert(note.id)
+        sendNoteChange(.confirmNote(id: note.id), reason: Self.noteConfirmReason, declined: { memory.confirming.remove(note.id) }) {
+            .confirmNote(id: note.id, proof: $0)
+        }
     }
 
     /// `e`, or Return on a note that needs no check: its text in the field. A note drawn with
@@ -143,8 +145,12 @@ extension AppModel {
         let text = editor.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= SupervisorNoteLimits.maxBytes else { return }
         memory.editor = nil
-        if memoryNotes.first(where: { $0.id == editor.noteId })?.text != text, sendAssistant(.editNote(id: editor.noteId, text: text)) {
-            memory.saving.insert(editor.noteId)
+        let id = editor.noteId
+        if memoryNotes.first(where: { $0.id == id })?.text != text, canEditMemory {
+            memory.saving.insert(id)
+            sendNoteChange(.editNote(id: id, text: text), reason: Self.noteEditReason, declined: { memory.saving.remove(id) }) {
+                .editNote(id: id, text: text, proof: $0)
+            }
         }
         takeMemory(row: editor.noteId)
     }
@@ -168,7 +174,10 @@ extension AppModel {
         memory.hidden.remove(note.id)
         guard canEditMemory, !memory.deleting.contains(note.id) else { return showToast(.error, Self.noteNotDeletedMessage) }
         memory.deleting.insert(note.id)
-        onSend(.deleteSupervisorNote(projectPath: note.scopePath, id: note.id))
+        let (path, id) = (note.scopePath, note.id)
+        sendNoteChange(.deleteNote(projectPath: path, id: id), reason: Self.noteDeleteReason, declined: { memory.deleting.remove(id) }) {
+            .deleteSupervisorNote(projectPath: path, id: id, proof: $0)
+        }
     }
 
     static let noteDeletedMessage = "Note deleted"

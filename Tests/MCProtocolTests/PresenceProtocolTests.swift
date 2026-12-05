@@ -121,3 +121,48 @@ struct PresenceProtocolTests {
         #expect(try JSONDecoder().decode(ClientMessage.self, from: JSONEncoder().encode(signed)) == signed)
     }
 }
+
+/// SEC1: the attach and note statements, and a start bound to what runs.
+struct BoundPresenceProtocolTests {
+    let at = Date(timeIntervalSince1970: 1_800_000_000.7)
+    let id = UUID(uuidString: "0A1B2C3D-0000-4000-8000-000000000001")!
+
+    @Test func eachNewStatementSignsItsOwnBytes() {
+        let h = PresenceStatement.hash
+        let lines = [
+            PresenceStatement.attach(window: "login-claude"), .addNote(projectPath: "/p", text: "a"),
+            .editNote(id: id, text: "a"), .confirmNote(id: id), .deleteNote(projectPath: "/p", id: id),
+        ].map { String(decoding: $0.message(signedAt: at), as: UTF8.self) }
+        #expect(lines == [
+            "mc-presence-1|terminal-attach|\(h("login-claude"))|1800000000",
+            "mc-presence-1|note-add|\(h("/p"))|\(h("a"))|1800000000",
+            "mc-presence-1|note-edit|0a1b2c3d-0000-4000-8000-000000000001|\(h("a"))|1800000000",
+            "mc-presence-1|note-confirm|0a1b2c3d-0000-4000-8000-000000000001|1800000000",
+            "mc-presence-1|note-delete|\(h("/p"))|0a1b2c3d-0000-4000-8000-000000000001|1800000000",
+        ])
+        #expect(PresenceStatement.attach(window: "a") != .attach(window: "b"))
+        #expect(PresenceStatement.addNote(projectPath: "/p", text: "a") != .addNote(projectPath: "/p", text: "b"))
+    }
+
+    @Test func aBoundStartFitsOnlyItsAgentPromptAndConversation() {
+        func start(_ agent: AgentKind = .claude, _ prompt: String? = nil, _ conversation: String? = nil) -> Data {
+            PresenceStatement.start(projectPath: "/p", mode: .bypass, agent: agent, prompt: prompt, conversationId: conversation)
+                .message(signedAt: at)
+        }
+        let all = [
+            start(), start(.codex), start(.claude, "A"), start(.claude, "B"), start(.claude, ""), start(.claude, nil, "c1"),
+            start(.claude, nil, "c2"), start(.claude, "c1"), PresenceStatement.start(projectPath: "/p", mode: .bypass).message(signedAt: at),
+        ]
+        #expect(Set(all).count == all.count)
+        #expect(String(decoding: start(), as: UTF8.self).hasPrefix("mc-presence-1|start-bound|bypass|"))
+        // The old form, for an older host, is unchanged.
+        #expect(String(decoding: PresenceStatement.start(projectPath: "/p", mode: .bypass).message(signedAt: at), as: UTF8.self)
+            == "mc-presence-1|start|bypass|\(PresenceStatement.hash("/p"))|1800000000")
+    }
+
+    @Test func theAttachCommandCarriesTheTimeAndTheSignature() {
+        let proof = PresenceProof(signedAt: at, signature: Data([0xFB, 0xFF, 0x01]))
+        #expect(proof.relayAttachCommand(window: "demo") == "attach demo 1800000000 -_8B")
+        #expect(HostFeature.current.contains(.boundPresence))
+    }
+}

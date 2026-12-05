@@ -77,6 +77,7 @@ Notes are short facts about the project that the supervisor should always keep i
 - **Add a note.** Type it in **Add a note…** at the top of the right column, then press **Add** or Return. The field empties as soon as the note is sent; the note shows in the list once the Studio has saved it. If the Studio refuses it, a message says why and the typed text is not kept.
 - **Save a proposed note.** When you ask the supervisor in the Thread to remember something, it answers with a **Proposed note** card. Nothing is saved until you press **Save note**; on a laptop, Touch ID (or your password) confirms exactly that note, as it does for retiring one. A long note opens with **Show all** first. While the Studio saves it, the card shows **Saving…**; once the note is saved, **Saved**.
 - **Delete a note** with its trash button. It leaves the list once the Studio has deleted it.
+- **On a laptop**, adding and deleting a note ask for Touch ID (or your password) for exactly that note. If you cancel, nothing is sent.
 - **Limits.** A project keeps at most 20 notes, of at most 500 bytes each. The list shows how many it has ("3 of 20"). With 20 notes, the field and the cards say "20 notes is the limit": delete one first. A note that is already saved, ignoring case and spacing, can't be saved twice. A note that looks like a password, token or key is refused: "that looks like a secret".
 - **Where they live.** Notes stay on the Studio, in Octopod's own store. The laptop shows the Studio's notes and can add and delete them; nothing is kept on the laptop. Notes are sent to the supervisor's API with each run of the project, so never put a secret in one.
 - A note is one line: line breaks become spaces.
@@ -315,6 +316,7 @@ The **Memory** tab of the Supervisor page lists every note the supervisor is sho
 - A pasted text longer than a note can be is cut in the field; Return then says nothing is saved until it fits 500 bytes.
 - With a Studio that can't list every note, the tab shows the global notes only.
 - Notes are only ever saved by you: typed on a project page, or a proposed note you saved.
+- On a laptop, confirming (**check**), editing and deleting a note ask for Touch ID (or your password) for exactly that note and text. If you cancel, nothing changes.
 
 ## Asking from anywhere
 

@@ -258,11 +258,11 @@ public actor SupervisorService {
             return dismissProposal(id, projectPath: path)
         case .sendThreadMessage(let path, let text, let ideaId):
             return await send(text, path: path, ideaId: ideaId, client: client)
-        case .addSupervisorNote(let path, let text):
+        case .addSupervisorNote(let path, let text, _):
             // The user's own words: bounded here, cleaned by the store (`SupervisorNotesStore`).
             guard text.utf8.count <= SupervisorNoteLimits.maxBytes else { return [.error(Self.longNoteRefusal)] }
             return await addNote(text, projectPath: path)
-        case .deleteSupervisorNote(let path, let id):
+        case .deleteSupervisorNote(let path, let id, _):
             return await deleteNote(id, projectPath: path)
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
@@ -280,9 +280,9 @@ public actor SupervisorService {
             return await actOnProposal(id, selection: selection, proof: proof, client: client)
         case .dismissProposalRecord(let id):
             return dismissProposalRecord(id)
-        case .editNote(let id, let text):
+        case .editNote(let id, let text, _):
             return editNote(id, text: text)
-        case .confirmNote(let id):
+        case .confirmNote(let id, _):
             return confirmNote(id)
         case .openMemory, .closeMemory:
             return await handleMemory(message, client: client)

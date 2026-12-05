@@ -117,6 +117,8 @@ import Testing
         #expect(await start(prompt, otherPrompt) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
         let otherMode = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .plan, prompt: prompt), at: h.clock.now)
         #expect(await start(prompt, otherMode) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
+        let otherAgent = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, agent: .codex, prompt: prompt), at: h.clock.now)
+        #expect(await start(prompt, otherAgent) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
         #expect(try h.store.sessions().isEmpty)
         let proof = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, prompt: prompt), at: h.clock.now)
         let reply = await start(prompt, proof)

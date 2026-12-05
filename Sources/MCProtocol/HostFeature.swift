@@ -83,6 +83,13 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// every Claude session through the session's own `mcp_toggle`. A client sends
     /// `setMcpServersOff` only to a host with it, and shows no switch otherwise.
     case mcpUseInOctopod
+    /// Binds presence more tightly (SEC1): a laptop attaches to a Studio terminal only with a
+    /// proof of `PresenceStatement.attach` (`mc-relay`'s `attach <window> <seconds> <signature>`,
+    /// answered through `authorizeAttach`); saving, editing, confirming or deleting a note
+    /// needs a proof of the note statements; and a start's proof binds its agent, prompt and
+    /// conversation (`PresenceStatement.start(projectPath:mode:agent:prompt:conversationId:)`).
+    /// A client signs these forms only for a host with it, and the old forms otherwise.
+    case boundPresence
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
@@ -90,6 +97,7 @@ public enum HostFeature: String, Sendable, CaseIterable {
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
         .messageAuthors, .agentUsage, .mcpServers, .folderTrust, .startOutcomes, .mcpUseInOctopod,
+        .boundPresence,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

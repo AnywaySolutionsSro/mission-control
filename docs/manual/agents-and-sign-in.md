@@ -21,7 +21,7 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 
 **Claude** signs in in a terminal on the Studio. The sheet says "Sign in to Claude in a terminal on the Studio."
 
-1. Press **Open sign-in in terminal**. On the laptop, confirm it with Touch ID first ("open Claude sign-in on the Studio"): the terminal types into the Studio's own sign-in. The Studio runs Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, and the sheet shows that terminal. On the laptop it comes through the app's connection, like a session's terminal (the laptop's line needs **Live terminal view**). It needs tmux on the Studio.
+1. Press **Open sign-in in terminal**. On the laptop, confirm it with Touch ID first ("open Claude sign-in on the Studio"): the terminal types into the Studio's own sign-in. The Studio runs Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, and the sheet shows that terminal. On the laptop it comes through the app's connection, like a session's terminal (the laptop's line needs **Live terminal view**), and showing it asks for Touch ID once more, for that terminal. It needs tmux on the Studio.
 2. In the terminal: open the page it shows, sign in, and paste the code the page shows back into the terminal.
 3. "This sheet updates when Claude reports it is signed in." Octopod types nothing into the terminal and reads nothing from it; it asks Claude whether it is signed in. If the terminal's sign-in ends signed out, or nothing happens for 16 minutes, the sheet says the sign-in failed.
 

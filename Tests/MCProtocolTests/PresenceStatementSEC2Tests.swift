@@ -17,10 +17,12 @@ struct PresenceStatementSEC2Tests {
 
     @Test func aStartPromptStatementIsBoundToItsFolderModeAndPrompt() {
         let signed = PresenceStatement.startPrompt(projectPath: "/p", mode: .rules, prompt: "@/etc x").message(signedAt: at)
-        let expected = ["mc-presence-1", "start-prompt", "rules", PresenceStatement.hash("/p"), PresenceStatement.hash("@/etc x"), "1000"]
+        let expected = ["mc-presence-1", "start-prompt", "rules", "claude", PresenceStatement.hash("/p"), PresenceStatement.hash("@/etc x"), "1000"]
         #expect(signed == Data(expected.joined(separator: "|").utf8))
         let fallback = PresenceStatement.startPrompt(projectPath: "/p", mode: nil, prompt: "@/etc x").message(signedAt: at)
         #expect(String(decoding: fallback, as: UTF8.self).contains("|default|"))
         #expect(PresenceStatement.startPrompt(projectPath: "/p", mode: .plan, prompt: "@/etc x").message(signedAt: at) != signed)
+        // SEC1: the agent is bound too.
+        #expect(PresenceStatement.startPrompt(projectPath: "/p", mode: .rules, agent: .codex, prompt: "@/etc x").message(signedAt: at) != signed)
     }
 }

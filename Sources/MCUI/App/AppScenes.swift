@@ -19,6 +19,7 @@ public struct ShellView: View {
             .environment(\.terminalFont, shell.settings.terminalFont)
             .environment(\.sshOptions, shell.sshOptions)
             .environment(\.terminalAccess, shell.terminalAccess)
+            .environment(\.terminalProver, TerminalProver { [model = shell.model] in await model.terminalProof(window: $0) })
             .modifier(WindowOpenerRegistration(shell: shell))
     }
 
