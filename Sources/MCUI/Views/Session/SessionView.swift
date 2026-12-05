@@ -193,8 +193,9 @@ struct SessionView: View {
                     .region(.banners)
                 }
             }
+            // Sized by the column, never measured for it (`FillLayout`).
             ConversationBody(model: model, session: session, store: store)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .fillsProposal()
                 .padding(.horizontal, -ConversationList.gutter)
                 .artifactMentions(model.artifacts, sessionId: session.id, isLocal: host == nil)
                 .region(.conversation)

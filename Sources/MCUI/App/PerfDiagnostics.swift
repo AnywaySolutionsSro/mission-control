@@ -23,6 +23,9 @@ public final class PerfDiagnostics {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let link: @MainActor () -> String
     @ObservationIgnored private var reporting: Task<Void, Never>?
+    /// Called each second with the probe, before it starts the next second (the laptop
+    /// benchmark's per-second lines, `BenchmarkRun`).
+    @ObservationIgnored var onSecond: (@MainActor (RenderProbe) -> Void)?
 
     /// - Parameters:
     ///   - makeWriter: where the lines go, made when diagnostics are turned on; nil (no log
@@ -68,7 +71,7 @@ public final class PerfDiagnostics {
         let probe = RenderProbe()
         self.probe = probe
         model.probe = probe
-        guard let write = makeWriter() else { return }
+        let write = makeWriter()
         reporting = Task { [weak self, sleep] in
             while (try? await sleep(Self.interval)) != nil, let self {
                 self.report(probe, to: write)
@@ -76,9 +79,10 @@ public final class PerfDiagnostics {
         }
     }
 
-    /// Writes the second's line and starts the next second.
-    func report(_ probe: RenderProbe, to write: (String) -> Void) {
-        write(PerfReport.line(probe, context: context(probe)))
+    /// Writes the second's line (when there is a log) and starts the next second.
+    func report(_ probe: RenderProbe, to write: ((String) -> Void)?) {
+        onSecond?(probe)
+        write?(PerfReport.line(probe, context: context(probe)))
         probe.reset()
     }
 
