@@ -237,7 +237,7 @@ public final class AppLock: ApprovalGate {
     private func promptIfArmed() async {
         guard isLocked, promptArmed, !isAuthenticating, isAppActive(), authenticator.canUseBiometrics() else { return }
         promptArmed = false
-        await unlock()
+        await attemptUnlock(notesFailure: false)
     }
 
     /// A key or click in the app: restarts the idle countdown.
@@ -258,13 +258,23 @@ public final class AppLock: ApprovalGate {
         }
     }
 
-    /// Asks the user to authenticate and unlocks on success. One prompt at a time.
+    /// Asks the user to authenticate and unlocks on success (the **Unlock** button). One
+    /// prompt at a time.
     public func unlock() async {
+        await attemptUnlock(notesFailure: true)
+    }
+
+    /// A success unlocks only the lock it was asked for: when the lock engaged again while the
+    /// prompt was up (sleep, wake, idle), the new lock stays. `notesFailure` shows "That didn't
+    /// work…" after a failure; the lock screen's own prompt (LOCK2) leaves the note as it was.
+    private func attemptUnlock(notesFailure: Bool) async {
         guard isLocked, !isAuthenticating else { return }
+        let asked = lockCount
         if await authenticate(Self.unlockReason) {
+            guard lockCount == asked else { return }
             isLocked = false
             unlockFailed = false
-        } else {
+        } else if notesFailure {
             unlockFailed = true
         }
     }
