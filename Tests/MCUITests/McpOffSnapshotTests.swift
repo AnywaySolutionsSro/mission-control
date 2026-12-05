@@ -46,7 +46,7 @@ struct McpOffSnapshotTests {
         let actions = SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}, resume: {}, dontAskMcp: {})
         let view = SessionBanners(
             banners: [.mcpNeedsAuth(["claude.ai Google Drive", "claude.ai Google Calendar"])], agent: .claude, now: Fixtures.now,
-            actions: actions, trailingGap: 0)
+            actions: actions, trailingGap: 0, onDismiss: { _ in })
             .frame(width: 720)
             .padding(Metrics.md)
             .background(Palette.canvas)

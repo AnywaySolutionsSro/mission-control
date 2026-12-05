@@ -107,7 +107,8 @@ struct FailureBannerTests {
             let row = Canvas(alignment: .top) {
                 SessionBanners(
                     banners: [banner], agent: .claude, now: Self.now,
-                    actions: SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}, resume: {}), trailingGap: 0)
+                    actions: SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}, resume: {}), trailingGap: 0,
+                    onDismiss: { _ in })
                     .frame(width: 520)
             }
             assertAppearances(of: row, size: SnapshotSize.gallery, named: name)

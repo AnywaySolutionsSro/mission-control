@@ -217,7 +217,8 @@ struct SessionInspectorTests {
     }
 
     @Test func aNoticeReadsAsOneLineWithItsWholeTextInTheTooltip() {
-        let row = SessionBannerRow(banner: .interrupted, agentName: "Claude", now: Fixtures.now, button: nil)
+        let row = SessionBannerRow(
+            banner: .interrupted, agentName: "Claude", now: Fixtures.now, button: nil, onDismiss: { _ in })
         #expect(row.fullText == "This session was interrupted. Its agent stopped when the Studio restarted. Your next message resumes it.")
         let styled = SessionBannerRow.styled(title: "T", message: "M")
         #expect(String(styled.characters) == "T  M")
