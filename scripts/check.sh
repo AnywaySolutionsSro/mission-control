@@ -114,7 +114,7 @@ left="$(helpers)"
 if [[ -n "$left" ]]; then
     echo "check: FAILED, test helpers of this worktree still run after the tests:" >&2
     # shellcheck disable=SC2086
-    ps -o pid,etime,command -p $(echo $left | tr ' ' ',') >&2 || true
+    ps -o pid,etime,command -p "$(echo "$left" | tr ' ' ',')" >&2 || true
     stop_helpers
     exit 1
 fi

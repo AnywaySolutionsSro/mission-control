@@ -53,7 +53,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "$screen" =~ ^(current|builtin|external)$ ]] || die "--screen must be current, builtin or external"
-[[ "$seconds" =~ ^[0-9]+$ ]] && (( seconds >= 5 && seconds <= 300 )) || die "--seconds must be 5 to 300"
+if ! [[ "$seconds" =~ ^[0-9]+$ ]] || (( seconds < 5 || seconds > 300 )); then die "--seconds must be 5 to 300"; fi
 [[ "$sample_phase" =~ ^(idle|scroll|sessionList|sidebar|resize)$ ]] || die "--sample-phase must be a benchmark phase"
 [[ -z "$session" || "$session" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$ ]] || die "--session is not a plain id"
 

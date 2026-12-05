@@ -84,7 +84,8 @@ if [[ $tests_status -ne 0 ]]; then
     fi
     mkdir -p "$(dirname "$PROFDATA")"
     mv "$SCRATCH_PATH/whole.profdata" "$PROFDATA"
-    sed -e 's/\\//g' <<<"$DRIFTED" | tr '|' '\n' > "$DRIFT_FILE"
+    drifted="${DRIFTED//\\/}"
+    tr '|' '\n' <<<"$drifted" > "$DRIFT_FILE"
     while read -r name; do
         echo "coverage: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
     done < "$DRIFT_FILE"

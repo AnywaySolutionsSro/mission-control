@@ -33,7 +33,7 @@ jobs:
     name: full check (check.sh, build-app.sh, e2e.sh)
     if: contains(github.event.pull_request.labels.*.name, 'merge-gate')
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

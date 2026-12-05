@@ -54,11 +54,13 @@ stop_with() {
     # a gate started in the background (check-slot.sh from a script) inherits INT ignored,
     # and bash cannot trap a signal that was ignored when it started.
     set -m
-    WORK="$WORK" MC_CHECK_BUILD=true MC_CHECK_COVERAGE="$WORK/coverage.sh" SNAPSHOT_ARTIFACTS="$WORK" \
+    export WORK
+    MC_CHECK_BUILD=true MC_CHECK_COVERAGE="$WORK/coverage.sh" SNAPSHOT_ARTIFACTS="$WORK" \
         python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
         bash scripts/check.sh "$marker" >/dev/null 2>&1 &
     check=$!
     set +m
+    # shellcheck disable=SC2016 # eventually evaluates the expression itself, later.
     eventually '[[ -s "$WORK/grandchild.pid" ]]' || fail "the stand-in did not start ($signal)"
     kill "-$signal" "$check"
     status=0
