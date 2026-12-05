@@ -504,6 +504,8 @@ public final class AppModel {
     // MARK: Inputs
 
     public func apply(_ message: ServerMessage) {
+        // A notice put away comes back when its problem clears and returns (SES2).
+        defer { pruneDismissedNotices() }
         ports.apply(message)
         signIn.apply(message)
         switch message {

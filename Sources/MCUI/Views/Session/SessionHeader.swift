@@ -136,11 +136,12 @@ struct SessionHeader: View {
         }
     }
 
-    /// What the line left out, for the top of the "…" menu.
-    private var folded: [String] {
+    /// What the line left out, for the top of the "…" menu; asked only while it is open.
+    func folded() -> [String] {
         Self.folded(
             fit: fit, session: session, mode: model.chipMode(for: session),
-            branch: model.git.info[.session(id: session.id)]?.branch)
+            branch: model.git.info[.session(id: session.id)]?.branch,
+            runningAgents: model.runningAgents(in: session.id))
     }
 
     func restart() {
@@ -168,13 +169,19 @@ struct SessionHeader: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The facts a fit leaves off the line, one line each: "Claude · bypass", "project · main",
-    /// "model · 14% context".
-    static func folded(fit: SessionHeaderFit, session: SessionRowModel, mode: PermissionMode, branch: String?) -> [String] {
+    /// The facts a fit leaves off the line, one line each: "Claude · bypass", "2 agents running
+    /// · ⇧⌘A", "project · main", "model · 14% context".
+    static func folded(
+        fit: SessionHeaderFit, session: SessionRowModel, mode: PermissionMode, branch: String?, runningAgents: Int = 0
+    ) -> [String] {
         var lines: [String] = []
         if !fit.showsChips {
             let badge = PermissionModeStyle.of(mode).badge
             lines.append(([AgentBadge.style(for: session.agent).label] + [badge].compactMap { $0 }).joined(separator: " · "))
+            // The "N agents" chip goes with the agent's chips.
+            if runningAgents > 0 {
+                lines.append(RunningAgentsChip.help(runningAgents))
+            }
         }
         if !fit.showsProject {
             lines.append(([session.projectName] + [branch].compactMap { $0 }).joined(separator: " · "))

@@ -93,7 +93,7 @@ The button at the left of the session's header hides or shows the sessions list.
 
 ## Notices
 
-Above the conversation, notices say what you should know before you type. Each is one slim line: an icon, its title and the start of its message, its button, and **×**. Hover the line for the whole text, or click the text to show all of it. **×** puts the notice away until it changes (for example, another MCP server needs a sign-in); it comes back when you start Octopod again. A notice never takes the keyboard from the composer and never moves the conversation.
+Above the conversation, notices say what you should know before you type. Each is one slim line: an icon, its title and the start of its message, its button, and **×**. Hover the line for the whole text, or click the text to show all of it. **×** puts the notice away until it changes (for example, another MCP server needs a sign-in) or clears: if the same problem comes back later (the agent crashes again), the notice shows again. It also comes back when you start Octopod again. A notice never takes the keyboard from the composer and never moves the conversation.
 
 | Notice | When | Button |
 |---|---|---|
@@ -108,7 +108,7 @@ Above the conversation, notices say what you should know before you type. Each i
 
 ## The inspector
 
-The inspector is a column on the right of the conversation. Show or hide it with the inspector button in the session header, with ⌃⌘I, or with **View › Show or Hide Inspector**. It slides open or shut in one smooth motion, and the conversation keeps your place, as with the sessions list. Octopod remembers whether you hid it. On a window under 1,440 points wide it opens over the conversation's right edge instead; there it stays until you hide it, open another session, or widen the window. Hiding the sessions list or pinning the sidebar never brings the column in or takes it out. Its **×** hides it too. The inspector never takes the keyboard: the composer or the conversation keeps it. With Reduce Motion on, it simply appears or goes.
+The inspector is a column on the right of the conversation. Show or hide it with the inspector button in the session header, with ⌃⌘I, or with **View › Show or Hide Inspector**. It slides open or shut in one smooth motion, and the conversation keeps your place, as with the sessions list. Octopod remembers whether you hid it. On a window under 1,440 points wide it opens over the conversation's right edge instead, above any approval waiting for you and the composer, so their buttons stay in reach; there it stays until you hide it, open another session, or widen the window. Hiding the sessions list or pinning the sidebar never brings the column in or takes it out. Its **×** hides it too. The inspector never takes the keyboard: the composer or the conversation keeps it. With Reduce Motion on, it simply appears or goes.
 
 Its parts fold away with their headers:
 

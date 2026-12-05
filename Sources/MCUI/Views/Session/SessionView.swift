@@ -75,7 +75,6 @@ struct SessionView: View {
                         .modifier(AddsWidthChange(inner: inspectorColumn.widthChange(narrowingBy: SessionInspectorLayout.columnTravel)))
                     inspectorSlot
                 }
-                .overlay(alignment: .topTrailing) { inspectorOverlay }
             }
         }
         .onGeometryChange(for: SessionWidthClass.self, of: Self.widthClass, action: resized)
@@ -134,10 +133,13 @@ struct SessionView: View {
         }
     }
 
-    /// On a narrow session: the inspector over the conversation's trailing edge.
+    /// On a narrow window: the inspector over the trailing edge of the conversation's list,
+    /// as tall as the list; the notices, the approvals and the composer stay uncovered.
     @ViewBuilder private var inspectorOverlay: some View {
         if isOverlaid {
             SessionInspector(model: model, session: session, isLocal: host == nil, isOverlay: true)
+                // Its edge lines up with the composer's (the list reaches into the gutter).
+                .padding(.trailing, ConversationList.gutter)
                 .transition(InspectorMotion.overlayTransition(reduceMotion: reduceMotion))
         }
     }
@@ -281,6 +283,9 @@ struct SessionView: View {
                 .fillsProposal()
                 .padding(.horizontal, -ConversationList.gutter)
                 .artifactMentions(model.artifacts, sessionId: session.id, isLocal: host == nil)
+                // On a narrow window the inspector shows over the conversation's list only:
+                // never over the notices, a pending approval or the composer (SES2).
+                .overlay(alignment: .topTrailing) { inspectorOverlay }
                 .region(.conversation)
             if !isEnded, !model.signIn.cards(for: session.id).isEmpty {
                 SignInCards(model: model.signIn, sessionId: session.id)

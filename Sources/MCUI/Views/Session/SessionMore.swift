@@ -17,15 +17,17 @@ struct SessionMoreButton: View {
     let session: SessionRowModel
     /// The host runs on this Mac: artifacts are revealed, not downloaded.
     let isLocal: Bool
-    /// The facts the header's line left out (SES1), shown at the top of the menu.
-    var folded: [String] = []
+    /// The facts the header's line left out (SES1), shown at the top of the menu. Read only
+    /// while the menu is open, so what they read (the running agents) redraws nothing else.
+    var folded: () -> [String] = { [] }
     @State private var isOpen = false
     @State private var panel: SessionMorePanel
     @State private var isShowingArtifacts = false
 
     /// `panel` is what the popover shows first (previews and tests; the menu otherwise).
     init(
-        model: AppModel, session: SessionRowModel, isLocal: Bool, folded: [String] = [], panel: SessionMorePanel = .menu
+        model: AppModel, session: SessionRowModel, isLocal: Bool, folded: @escaping () -> [String] = { [] },
+        panel: SessionMorePanel = .menu
     ) {
         self.model = model
         self.session = session
@@ -76,7 +78,7 @@ struct SessionMoreButton: View {
                 portsTitle: PortsButton.title(count: portCount),
                 onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts, onRename: rename,
                 terminal: SessionMoreTerminal(isInTerminal: model.isInTerminal(session.id), perform: toggleTerminal),
-                onPanel: panelAction, folded: folded)
+                onPanel: panelAction, folded: folded())
         case .ports:
             PortsPopover(ports: model.ports, sessionIds: [session.id])
         }

@@ -49,11 +49,28 @@ extension AppModel {
         return banners(for: sessionId).filter { !dismissed.contains($0) }
     }
 
-    /// A notice's ×: it goes until it changes. Only a notice that shows can be put away, and
-    /// a session keeps at most one of each kind.
+    /// A notice's ×: it goes until it changes or clears (`pruneDismissedNotices`). Only a
+    /// notice that shows can be put away, and a session keeps at most one of each kind.
     func dismissNotice(_ notice: SessionBanner, sessionId: String) {
         guard banners(for: sessionId).contains(notice) else { return }
         let kept = sessionInspector.dismissed(in: sessionId).filter { $0.id != notice.id }
         sessionInspector.dismissedNotices[sessionId] = kept + [notice]
+    }
+
+    /// After each message from the host: a put-away notice whose problem has cleared (its
+    /// banner no longer shows, or its session is gone) is forgotten, so the same problem
+    /// coming back shows again. Sessions with nothing put away cost nothing.
+    func pruneDismissedNotices() {
+        let dismissed = sessionInspector.dismissedNotices
+        guard !dismissed.isEmpty else { return }
+        var kept: [String: [SessionBanner]] = [:]
+        for (sessionId, notices) in dismissed {
+            let current = banners(for: sessionId)
+            let still = notices.filter { current.contains($0) }
+            if !still.isEmpty { kept[sessionId] = still }
+        }
+        if kept != dismissed {
+            sessionInspector.dismissedNotices = kept
+        }
     }
 }
