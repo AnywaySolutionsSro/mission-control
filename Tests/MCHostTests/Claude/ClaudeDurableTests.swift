@@ -176,6 +176,9 @@ struct ClaudeDurableTests {
         _ = await session.stop()
         let lost = await session.mayHaveLanded(.notRunning), refused = await session.mayHaveLanded(.refused("disk full"))
         #expect(lost && !refused)
+        // The engine asks through the protocol (REV1 I1).
+        let erased: any AgentSession = session
+        #expect(await erased.mayHaveReached(after: .notRunning))
         // A process of the host's own is gone with a failed write: only a late one may land.
         let own = H.session(HandTransport())
         let gone = await own.mayHaveLanded(.notRunning), late = await own.mayHaveLanded(.timedOut("write"))

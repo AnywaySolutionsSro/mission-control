@@ -55,6 +55,14 @@ struct DriveContractTests {
         #expect(TransportFailure.writeFailed(errno: 32) != .lineTooLong(bytes: 9))
     }
 
+    /// REV1 I1: a driver with no broker of its own says only a time-out may have landed.
+    @Test func withoutABrokerOnlyATimeOutMayHaveReachedTheAgent() async {
+        let agent = StubAgent()
+        #expect(await agent.mayHaveReached(after: .timedOut("write")))
+        #expect(!(await agent.mayHaveReached(after: .notRunning)))
+        #expect(!(await agent.mayHaveReached(after: .refused("busy"))))
+    }
+
     // MARK: Transport values
 
     @Test func anExitIsAValue() {

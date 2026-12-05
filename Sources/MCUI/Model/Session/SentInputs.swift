@@ -13,9 +13,12 @@ public struct SentInput: Equatable, Identifiable, Sendable {
     public let isTakingBack: Bool
     /// What the message named with `@`: "Send again" sends them again.
     public let mentions: [Mention]
+    /// The host could not say whether it reached the agent: "May not have been sent".
+    public let isUncertain: Bool
 
     public init(
-        id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false, mentions: [Mention] = []
+        id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false, mentions: [Mention] = [],
+        isUncertain: Bool = false
     ) {
         self.id = id
         self.text = text
@@ -23,6 +26,7 @@ public struct SentInput: Equatable, Identifiable, Sendable {
         self.state = state
         self.isTakingBack = isTakingBack
         self.mentions = mentions
+        self.isUncertain = isUncertain
     }
 
     /// The id the drivers give the user's item for this message (`clientId`, lowercased).
@@ -35,7 +39,12 @@ public struct SentInput: Equatable, Identifiable, Sendable {
     }
 
     public func takingBack() -> SentInput {
-        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true, mentions: mentions)
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true, mentions: mentions, isUncertain: isUncertain)
+    }
+
+    /// The host could not say whether it reached the agent.
+    public func uncertain() -> SentInput {
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: isTakingBack, mentions: mentions, isUncertain: true)
     }
 }
 
@@ -48,9 +57,11 @@ public struct SentInput: Equatable, Identifiable, Sendable {
 /// - `delivered`: taken into the running turn. The chip goes once the timeline shows the
 ///   message (`shown(by:)`), or the turn ends (`settled(in:)`).
 /// - `dropped`: an interrupt ended the turn first; the chip stays, with "Send again".
+/// - uncertain (`isUncertain`): the host could not say whether it reached the agent; the
+///   chip stays, with "Send again", until the agent's word or the conversation settles it.
 public struct SentInputs: Equatable, Sendable {
-    /// Pending messages kept per session; past that the oldest go, but a dropped one (which
-    /// still offers "Send again") or one being taken back only when nothing else can.
+    /// Pending messages kept per session; past that the oldest go, but a dropped or uncertain
+    /// one (which still offers "Send again") or one being taken back only when nothing else can.
     public static let perSession = 20
     /// How much earlier than the send a user item may be stamped and still match by text:
     /// the host's clock and this one need not agree to the second.
@@ -72,7 +83,7 @@ public struct SentInputs: Equatable, Sendable {
     public func adding(_ input: SentInput, to sessionId: String) -> SentInputs {
         var inputs = pending(for: sessionId)
         while inputs.count >= Self.perSession {
-            inputs.remove(at: inputs.firstIndex { $0.state != .dropped && !$0.isTakingBack } ?? 0)
+            inputs.remove(at: inputs.firstIndex { $0.state != .dropped && !$0.isTakingBack && !$0.isUncertain } ?? 0)
         }
         return replacing(sessionId, with: inputs + [input])
     }
@@ -89,10 +100,17 @@ public struct SentInputs: Equatable, Sendable {
         var next = self
         next.bySession = bySession.mapValues { inputs in
             inputs.map {
-                $0.isTakingBack ? SentInput(id: $0.id, text: $0.text, sentAt: $0.sentAt, state: $0.state, mentions: $0.mentions) : $0
+                $0.isTakingBack
+                    ? SentInput(id: $0.id, text: $0.text, sentAt: $0.sentAt, state: $0.state, mentions: $0.mentions, isUncertain: $0.isUncertain)
+                    : $0
             }
         }
         return next
+    }
+
+    /// With one message marked as not known to have reached the agent.
+    public func markingUncertain(_ id: UUID, in sessionId: String) -> SentInputs {
+        updating(id, in: sessionId) { $0.uncertain() }
     }
 
     /// With one message marked as being taken back.

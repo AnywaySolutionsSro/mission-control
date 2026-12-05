@@ -110,7 +110,7 @@ extension HostErrorCode {
         HostEngine.tooManyMentions: .invalid,
         HostEngine.invalidMention: .invalid,
         HostEngine.slowDown: .busy,
-        HostEngine.mayNotHaveBeenSent: .failed,
+        HostEngine.mayNotHaveBeenSent: .outcomeUnknown,
         HostEngine.exportFailed: .failed,
         HostEngine.codexForkUnavailable: .unavailable,
         HostEngine.onceOnlyNotice: .unsupported,

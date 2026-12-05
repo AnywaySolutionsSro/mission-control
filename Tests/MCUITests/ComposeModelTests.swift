@@ -150,6 +150,31 @@ struct ComposeModelTests {
         #expect(sent.all.last?.withoutClientId == .sendText(sessionId: Self.working, text: "deploy it"))
     }
 
+    /// REV1 I1: a host that says it cannot know whether the message reached the agent
+    /// (`outcomeUnknown`) never gets a "Not delivered" chip: it reads "May not have been
+    /// sent", offers "Send again" under a new id, and the agent's later word replaces it.
+    @Test func aMessageWhoseOutcomeIsUnknownIsNeverShownAsNotDelivered() throws {
+        let model = makeModel()
+        let (id, later, answered) = (try send("deploy it", on: model), try send("and test", on: model), try send("and tell me", on: model))
+        model.apply(.inputState(sessionId: Self.working, clientId: answered, state: .queued))
+        for clientId in [id, later, answered] {
+            model.apply(.failure(HostError(
+                .outcomeUnknown, message: "The message may not have been sent. Check the conversation before sending it again.",
+                subject: HostErrorSubject(request: RequestName.sendText, sessionId: Self.working, itemId: clientId.uuidString))))
+        }
+        let chips = model.pendingChips(for: Self.working)
+        #expect(chips.map(\.phase) == [.uncertain, .uncertain, .queued])
+        #expect(chips.first?.offersSendAgain == true)
+        #expect(PendingInputText.status(for: .uncertain, agentName: "Claude") == "May not have been sent: check the conversation")
+        // The agent's word settles it.
+        model.apply(.inputState(sessionId: Self.working, clientId: later, state: .delivered))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.uncertain, .delivered, .queued])
+        model.sendAgain(id, sessionId: Self.working)
+        let again = try #require(sent.all.last?.sentClientId)
+        #expect(again != id)
+        #expect(sent.all.last?.withoutClientId == .sendText(sessionId: Self.working, text: "deploy it"))
+    }
+
     /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed". A host that
     /// has confirmed a message on this link gets "Send again" under the same `clientId`
     /// (it takes a repeated id once).
@@ -433,6 +458,9 @@ struct ComposeModelTests {
         #expect(PendingInputText.action(for: chip(.dropped, false)) == nil)
         #expect(PendingInputText.action(for: chip(.unconfirmed, true)) == "Send again")
         #expect(PendingInputText.action(for: chip(.unconfirmed, false)) == nil)
+        #expect(PendingInputText.action(for: chip(.uncertain, true)) == "Send again")
+        #expect(PendingInputText.symbol(for: .uncertain) == "exclamationmark.circle")
+        #expect(PendingInputText.isWarning(.uncertain))
         #expect([PendingPhase.fresh, .sending, .delivered, .takingBack].allSatisfy { PendingInputText.action(for: chip($0, true)) == nil })
     }
 }

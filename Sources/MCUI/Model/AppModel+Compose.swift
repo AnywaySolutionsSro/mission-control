@@ -10,6 +10,9 @@ public enum PendingPhase: Equatable, Sendable {
     case sending
     /// No answer for `AppModel.unconfirmedAfter`: it may never have arrived ("Send again").
     case unconfirmed
+    /// The host could not say whether it reached the agent (`HostErrorCode.outcomeUnknown`):
+    /// "May not have been sent". "Send again" sends it under a new id.
+    case uncertain
     case queued, delivered, dropped
     /// "Take back" was asked; waiting for the host.
     case takingBack
@@ -89,12 +92,15 @@ extension AppModel {
     func canSendAgain(_ phase: PendingPhase) -> Bool {
         guard canWriteToSession else { return false }
         let confirms = hostConfirmsInputs || hostFeatures.contains(.confirmsInput)
-        return phase == .dropped || (phase == .unconfirmed && confirms)
+        return phase == .dropped || phase == .uncertain || (phase == .unconfirmed && confirms)
     }
 
     static func phase(of input: SentInput, now: Date) -> PendingPhase {
         if input.isTakingBack {
             return .takingBack
+        }
+        if input.isUncertain, input.state == nil {
+            return .uncertain
         }
         switch input.state {
         case .queued: return .queued
@@ -146,7 +152,7 @@ extension AppModel {
         let phase = Self.phase(of: input, now: clock())
         guard canSendAgain(phase) else { return }
         let before = sentInputs
-        let newId = phase == .dropped ? UUID() : id
+        let newId = phase == .dropped || phase == .uncertain ? UUID() : id
         sentInputs = sentInputs.removing(id, from: sessionId)
         guard submit(input.text, to: sessionId, clientId: newId, mentions: input.mentions) else {
             sentInputs = before
@@ -178,10 +184,20 @@ extension AppModel {
         returnToComposer(input.text, mentions: input.mentions, in: sessionId)
     }
 
-    /// The host refused a message, or could not say whether it landed (its write timed out:
-    /// `HostEngine.mayNotHaveBeenSent`). A chip still waiting for its answer reads as
-    /// dropped, so "Send again" sends it under a new id, which the host takes, instead of
-    /// repeating one the host will not send again. A chip with an answer keeps it.
+    /// The host could not say whether a message reached the agent (`outcomeUnknown`: its
+    /// write timed out, or its broker link went away). A chip still waiting for its answer
+    /// reads "May not have been sent", never "Not delivered": it may be in the conversation.
+    /// "Send again" sends it under a new id, as the host will not send this one again. A chip
+    /// with an answer keeps it, and the agent's later word on the message replaces this.
+    func messageMayNotHaveBeenSent(_ clientId: UUID, in sessionId: String) {
+        guard let input = sentInputs.input(clientId, in: sessionId), input.state == nil, !input.isTakingBack else { return }
+        sentInputs = sentInputs.markingUncertain(clientId, in: sessionId)
+    }
+
+    /// The host refused a message (or, before `outcomeUnknown`, could not say whether it
+    /// landed). A chip still waiting for its answer reads as dropped, so "Send again" sends
+    /// it under a new id, which the host takes, instead of repeating one the host will not
+    /// send again. A chip with an answer keeps it.
     func messageNotConfirmed(_ clientId: UUID, in sessionId: String) {
         guard let input = sentInputs.input(clientId, in: sessionId), input.state == nil, !input.isTakingBack else { return }
         sentInputs = sentInputs.applying(.dropped, clientId: clientId, in: sessionId)
