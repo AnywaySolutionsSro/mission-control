@@ -233,6 +233,8 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
     var pinned: Int64 = 2
     /// What its transport's replay holds.
     var journal: TransportReplay?
+    /// `send` throws this.
+    var sendFailure: AgentFailure?
     /// How long the engine's question for the open requests takes.
     var openRequestsDelay: Duration = .milliseconds(50)
 
@@ -283,7 +285,16 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
         if isAttached, endsAfterReplay { lose(.gone) }
     }
 
-    func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt { .startedTurn }
+    func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
+        if let sendFailure { throw sendFailure }
+        return .startedTurn
+    }
+
+    /// Under a broker: a `notRunning` write may have been journaled.
+    func mayHaveReached(after failure: AgentFailure) async -> Bool {
+        if case .timedOut = failure { return true }
+        return failure == .notRunning
+    }
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
     func interrupt() async throws(AgentFailure) {}
 

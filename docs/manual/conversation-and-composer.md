@@ -54,6 +54,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 | Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
+| May not have been sent: check the conversation | The Studio could not tell whether the agent got it. | Look at the conversation first. **Send again** only if it isn't there. |
 
 ### Earlier prompts and drafts
 
@@ -64,7 +65,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
 - Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
-If writing to the agent took too long, the Studio says "The message may not have been sent. Check the conversation before sending it again." The message may still arrive: look before you send it again. Its chip offers **Send again**, which sends it as a new message. The same happens to a message the Studio was writing when Octopod on the Studio restarted.
+If writing to the agent took too long, or Octopod on the Studio quit, crashed or updated while it was writing the message, the Studio says "The message may not have been sent. Check the conversation before sending it again." The chip reads **May not have been sent: check the conversation**, never **Not delivered**. The message may still arrive: look before you send it again. Its chip offers **Send again**, which sends it as a new message. When the Studio comes back after a restart and finds the message in the agent's own record, it counts the message as delivered, and sending it again from the laptop types nothing twice.
 
 A message whose first word is a command only the palette runs (for example `/mcp`, `/permissions`, `/add-dir`, `/login`) is not sent as text. It is marked **Not delivered**, and a message says "Use the command palette for /mcp". Open the palette with ⌘K and run it there: some of these need Touch ID from the MacBook, and typed as text they would go around that.
 

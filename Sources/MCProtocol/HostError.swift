@@ -71,6 +71,9 @@ public enum HostErrorCode: String, Codable, Sendable, CaseIterable {
     /// The request needs a presence proof and carried none. Nothing was done: the client
     /// asks the person and sends the same request again with the proof.
     case presenceRequired
+    /// The request was handed on, and whether it took effect is not known: a message that
+    /// may not have been sent. The client neither repeats it nor reads it as refused.
+    case outcomeUnknown
     /// A code from a newer host. It targets nothing more than its subject says.
     case unknown
 

@@ -53,6 +53,19 @@ struct SentInputsTests {
         #expect(allDropped.pending(for: "a").last?.text == "new")
     }
 
+    /// REV1 I1: a message that may not have been sent still offers "Send again": evicted last.
+    @Test func anUncertainInputIsEvictedLastAndKeepsItsMark() {
+        var inputs = SentInputs().adding(Self.input(100, "unsure"), to: "a").markingUncertain(Fixtures.id(100), in: "a")
+        for n in 0..<SentInputs.perSession {
+            inputs = inputs.adding(Self.input(n, "m\(n)"), to: "a")
+        }
+        #expect(inputs.pending(for: "a").first?.text == "unsure")
+        #expect(inputs.input(Fixtures.id(100), in: "a")?.isUncertain == true)
+        let unsure = SentInput(id: Fixtures.id(7), text: "x", sentAt: Self.t0, state: .queued, isUncertain: true)
+        let reset = SentInputs().adding(unsure, to: "b").takingBack(Fixtures.id(7), in: "b").withoutTakeBacks()
+        #expect(reset.input(Fixtures.id(7), in: "b") == unsure)
+    }
+
     @Test func aChipBeingTakenBackIsEvictedLast() {
         var inputs = SentInputs().adding(Self.input(100, "back"), to: "a")
             .applying(.queued, clientId: Fixtures.id(100), in: "a").takingBack(Fixtures.id(100), in: "a")

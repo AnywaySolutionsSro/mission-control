@@ -86,7 +86,7 @@ The table shows the plain form. A client that announced `ClientFeature.structure
 
 `ServerMessage.error(String)` carries only text. `ServerMessage.failure(HostError)` (`Sources/MCProtocol/HostError.swift`) carries the same text plus its target:
 
-- `code`: a `HostErrorCode`, stable across versions: `refused`, `unknownSession`, `unknownProject`, `unknownItem`, `notFound`, `storeFailure`, `unavailable`, `busy`, `invalid`, `unsupported`, `failed`, `presenceRequired` (the request carried no presence proof and needs one; nothing was done, and the client sends it again with a proof). A code this side does not know decodes as `unknown`.
+- `code`: a `HostErrorCode`, stable across versions: `refused`, `unknownSession`, `unknownProject`, `unknownItem`, `notFound`, `storeFailure`, `unavailable`, `busy`, `invalid`, `unsupported`, `failed`, `presenceRequired` (the request carried no presence proof and needs one; nothing was done, and the client sends it again with a proof), `outcomeUnknown` (the request was handed on and whether it took effect is not known: a `sendText` that may not have been sent; the client neither repeats it nor reads it as refused). A code this side does not know decodes as `unknown`.
 - `subject`: a `HostErrorSubject`, or nil when no request caused the error. Its fields are each optional:
   - `request`: the `ClientMessage` case name of the request it answers (`ClientMessage.requestName`), 1–64 ASCII letters and digits;
   - `sessionId` (1–128 bytes);

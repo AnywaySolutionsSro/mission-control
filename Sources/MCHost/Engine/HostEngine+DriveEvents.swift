@@ -88,9 +88,10 @@ extension HostEngine {
         case .mcp(let servers):
             mcpArrived(servers, of: session)
             turnOffListed(servers, of: session)
-        case .inputState where drive.gate.suppressesSideEffects(sessionId):
-            // A replayed message's state is history: clients are told nothing stale.
-            break
+        case .inputState(let clientId, let state) where drive.gate.suppressesSideEffects(sessionId):
+            // A replayed message's state is history: clients are told nothing stale. It may
+            // still settle a message the last run never heard back on.
+            settleReplayed(clientId, state, of: sessionId)
         case .inputState(let clientId, let state):
             inputStateArrived(clientId, state, of: sessionId)
         case .notice(let notice):

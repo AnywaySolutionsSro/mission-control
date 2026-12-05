@@ -20,7 +20,11 @@ extension AppModel {
         commandsFailed(subject)
         if subject.answers(RequestName.sendText), let sessionId = subject.sessionId,
            let clientId = subject.itemId.flatMap(UUID.init(uuidString:)) {
-            messageNotConfirmed(clientId, in: sessionId)
+            if error.code == .outcomeUnknown {
+                messageMayNotHaveBeenSent(clientId, in: sessionId)
+            } else {
+                messageNotConfirmed(clientId, in: sessionId)
+            }
         }
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
            let sessionId = subject.sessionId {

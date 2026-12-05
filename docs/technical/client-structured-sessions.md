@@ -40,7 +40,8 @@ while some chip has no answer yet.
 | `queued` | `inputState(.queued)` | **Take back** |
 | `takingBack` | `cancelInput` sent, no answer yet | "Taking back…" |
 | `delivered` | `inputState(.delivered)` | nothing; the chip goes when the timeline shows the item or the turn ends |
-| `dropped` | `inputState(.dropped)`, or a failure answering its `sendText` while the chip had no answer yet (the host's "may not have been sent": `AppModel.messageNotConfirmed`) | **Send again**, under a new `clientId` |
+| `dropped` | `inputState(.dropped)`, or a failure answering its `sendText` while the chip had no answer yet (`AppModel.messageNotConfirmed`; an older host's "may not have been sent" with the code `failed` too) | **Send again**, under a new `clientId` |
+| `uncertain` | the failure `outcomeUnknown` answering its `sendText` while the chip had no answer yet (the host's "may not have been sent": `AppModel.messageMayNotHaveBeenSent`, `SentInput.isUncertain`). The agent's later `inputState` replaces it | "May not have been sent: check the conversation", and **Send again**, under a new `clientId` |
 
 - **Take back** (`cancelSent`) needs a live link and a `queued` message. It sends
   `cancelInput`, and the chip stays until the host answers:
@@ -49,7 +50,7 @@ while some chip has no answer yet.
 - **Send again** (`sendAgain`, shown by `PendingChip.offersSendAgain`) follows
   `canSendAgain(_:)`:
   - It needs `canWriteToSession`, so it is hidden while the link has failed.
-  - A dropped chip may always be sent again, under a new id.
+  - A dropped or uncertain chip may always be sent again, under a new id.
   - An unconfirmed one only when the host confirms messages and takes a repeated id once:
     it announced `HostFeature.confirmsInput`, or it answered some `inputState` on this link
     (`hostConfirmsInputs`). A host that does neither would type the message twice.
