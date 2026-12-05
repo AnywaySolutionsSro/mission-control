@@ -862,6 +862,25 @@ the viewport to the host. What scrolling did cost, and what changed:
   nothing is sized or placed. The conversation's own containers (`HeldWidth`, `SizingProbe`)
   keep the default: they are asked their guides only at the size they were just laid out
   at, which SwiftUI answers from its cache.
+- **A layout pass measures nothing it is not placing (LOOP1).** Measured on the MacBook
+  with the laptop benchmark, every layout pass of the window took about 80 ms. Any state
+  change starts one (a row's hover, the follower, the clock), and so does every frame of a
+  panel's move. Each pass sized the whole content again at other sizes:
+  - The banners' `.safeAreaInset(edge: .top)` asked the content for its minimum height
+    (`InsetViewLayout.primaryMinimum`) to place them. `TopBannersLayout`
+    (`Sources/MCUI/Views/TopBanners.swift`) now puts the banners at their own height on
+    top and the content in the rest. Given a size, it answers with that size without
+    asking the content.
+  - The stacks around the session view and the conversation asked them for their
+    smallest and largest sizes (proposals of 0 and infinity). Behind `.frame(maxWidth:
+    .infinity, maxHeight: .infinity)` that reached the whole subtree, and the header's
+    `ViewThatFits` built its choices again for each width. The conversation now sits in
+    `FillLayout` (`Sources/MCUI/Views/FillLayout.swift`, `.fillsProposal()`), which
+    answers a given size, infinity included, with itself. It asks its content only for an
+    unspecified (ideal) dimension.
+  - Both layouts return nil from `explicitAlignment`, as
+    `WindowMinimum` does (FEEL4). Without that, a stack's alignment question placed the
+    window's content a second time on every frame of a panel's move.
 - **Scrolling writes observed state only when something shown changes.**
   `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)` writes the store's
   `follower` only when it changes (following stops or starts, the pill comes or goes). The

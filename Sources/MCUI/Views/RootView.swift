@@ -52,25 +52,26 @@ public struct RootView: View {
         HStack(spacing: 0) {
             Color.clear
                 .frame(width: Self.slotWidth(isFull: slot.isOpen))
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay { reviewPane }
-                // ⌘K outside a session: over the area, under the window's banners.
-                .overlay { AnywherePalette(model: model) }
-                // Over the content, never in its layout: a drop moves nothing (spec §7a row 3).
-                .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        // While any standing grant is live, on every client (assistant spec §7.3).
-                        GrantChip(model: model)
-                        ConnectionBanner(
-                            state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince,
-                            isShown: model.showsConnectionBanner)
-                        RecoveryBanner(model: model)
-                        LingeringBanner(model: model)
-                        QueuedActionsView(model: model)
-                    }
+            // The banners above the content, placed without measuring it (`TopBannersLayout`).
+            TopBannersLayout {
+                VStack(spacing: 0) {
+                    // While any standing grant is live, on every client (assistant spec §7.3).
+                    GrantChip(model: model)
+                    ConnectionBanner(
+                        state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince,
+                        isShown: model.showsConnectionBanner)
+                    RecoveryBanner(model: model)
+                    LingeringBanner(model: model)
+                    QueuedActionsView(model: model)
                 }
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay { reviewPane }
+                    // ⌘K outside a session: over the area, under the window's banners.
+                    .overlay { AnywherePalette(model: model) }
+                    // Over the content, never in its layout: a drop moves nothing (spec §7a row 3).
+                    .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
+            }
                 .environment(\.conversationWidthChange, slot.widthChange(narrowingBy: Self.slotTravel))
         }
         .overlay(alignment: .leading) {
