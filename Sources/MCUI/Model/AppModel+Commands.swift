@@ -55,6 +55,7 @@ public struct PaletteState: Equatable, Sendable {
             switch row.section {
             case CommandPalette.Section.sessions, CommandPalette.Section.projects: typed
             case SupervisorPaletteRows.section: typed || !inSession
+            case AppLockPaletteRow.section: typed
             default: true
             }
         }
@@ -139,7 +140,8 @@ extension AppModel {
     func paletteWithPlaces(for sessionId: String?) -> PaletteIndex {
         let own = sessionId.map { paletteIndex(for: $0).rows } ?? []
         return PaletteIndex(rows: own + SupervisorPaletteRows.rows(hostServesAssistant: hostServesAssistant, grantsLive: hasLiveGrants)
-            + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId ?? ""))
+            + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId ?? "")
+            + (canLockApp ? [AppLockPaletteRow.row] : []))
     }
 
     // MARK: Palette
@@ -226,6 +228,10 @@ extension AppModel {
         }
         if case .startStep(let id) = action {
             return startStep(id)
+        }
+        if action == .lockApp {
+            _ = lockApp()
+            return
         }
         // A session's own rows need that session; outside one only places and the
         // Supervisor's rows are listed.

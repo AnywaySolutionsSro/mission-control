@@ -29,7 +29,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘Return | Go to what needs you: the open session's oldest approval, or the next session that waits |
 | ⌘/ | Keyboard shortcuts |
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
-| ⌃⌘L | Lock now (laptop) |
+| ⌃⌘L | Lock Octopod (laptop, while the app lock is on; works even while a text field has the keyboard). The sidebar's lock button and ⌘K's **Lock Octopod** do the same |
 | ⌘, | Settings |
 | ⌘Z | Undo, while a toast offers **Undo** (a removed project source, a dismissed idea, or a suggestion dismissed by a swipe) and no text field has the keyboard |
 | Escape | Close or cancel the front thing (the overlay, the palette, a sheet, search, reply, a rewind question, the project page) |

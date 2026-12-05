@@ -11,6 +11,8 @@ import Testing
 final class FakeAuthenticator: DeviceAuthenticating {
     var passes = true
     var holds = false
+    /// Touch ID is there and enrolled.
+    var biometrics = true
     private(set) var reasons: [String] = []
     private var waiting: CheckedContinuation<Void, Never>?
 
@@ -21,6 +23,8 @@ final class FakeAuthenticator: DeviceAuthenticating {
         }
         return passes
     }
+
+    func canUseBiometrics() -> Bool { biometrics }
 
     var isPrompting: Bool { waiting != nil }
 
@@ -38,12 +42,17 @@ final class LockClock {
 
 struct FakeAuthContext: LocalAuthContext {
     var canEvaluate = true
+    var biometrics = true
     var outcome: Result<Bool, any Error> = .success(true)
 
     struct Cancelled: Error {}
 
     func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool {
-        policy == .deviceOwnerAuthentication && canEvaluate
+        switch policy {
+        case .deviceOwnerAuthentication: canEvaluate
+        case .deviceOwnerAuthenticationWithBiometrics: biometrics
+        default: false
+        }
     }
 
     func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool {

@@ -179,7 +179,7 @@ public struct AppCommands: Commands {
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
                 .disabled(!actions.isRunning)
-            Button("Lock Now", action: actions.lockNow)
+            Button("Lock Octopod", action: actions.lockNow)
                 .keyboardShortcut("l", modifiers: [.control, .command])
                 .disabled(!actions.canLock)
         }
@@ -310,11 +310,12 @@ struct CommandActions {
     }
 
     var canLock: Bool {
-        shell.lock.applies && shell.lock.isEnabled && !shell.lock.isLocked
+        shell.lock.canLockNow
     }
 
+    /// Locks by hand: the lock screen does not ask for Touch ID at once (`AppLock.lockNow`).
     func lockNow() {
-        shell.lock.lock()
+        shell.lock.lockNow()
     }
 
     private func perform(_ intent: KeyIntent) {

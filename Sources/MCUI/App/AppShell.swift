@@ -281,12 +281,26 @@ public final class AppShell {
     public private(set) var access: AccessSetup?
     @ObservationIgnored private var lockWatch: Task<Void, Never>?
     @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// What makes the app lock: the Mac sleeping or waking, its screen sleeping, and
     /// another user taking the screen (fast user switching, the login window).
     static let lockingEvents = [
         NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
         NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
     ]
+
+    /// The app leaving and coming back to the front, for the lock's own prompt: back in
+    /// front while locked, it asks for Touch ID (`AppLock.appBecameActive`).
+    static func observeActivation(of lock: AppLock, on center: NotificationCenter) -> [any NSObjectProtocol] {
+        [
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { lock.appResignedActive() }
+            },
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { _ = Task { await lock.appBecameActive() } }
+            },
+        ]
+    }
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -300,7 +314,7 @@ public final class AppShell {
         setup = SetupForm(role: store.role ?? .both, client: client)
         sidebar = SidebarLayout(preferences: environment.sidebarPreferences)
         phase = .choosingRole
-        lock = AppLock(preferences: store.lockPreferences, authenticator: environment.authenticator)
+        lock = AppLock(preferences: store.lockPreferences, authenticator: environment.authenticator, isAppActive: environment.isAppActive)
         updater = environment.makeUpdater { [weak self] in self?.updateNotice }
         settings = AppSettings(
             preferences: store.preferences,
@@ -334,6 +348,7 @@ public final class AppShell {
             }
         }
         environment.observeActivity { lock.noteActivity() }
+        activationObservers = Self.observeActivation(of: lock, on: environment.appEvents)
         startBenchmark()
         let options: LaunchOptions
         switch environment.options {
@@ -427,6 +442,7 @@ public final class AppShell {
         sshMaster = nil
         access = nil
         model.approvalGate = nil
+        model.appLock = nil
         model.presenceSigner = nil
         lock.deactivate()
         lockWatch?.cancel()
@@ -544,6 +560,7 @@ public final class AppShell {
             // The laptop: locked from launch, and approvals go through the lock.
             lock.activate()
             model.approvalGate = lock
+            model.appLock = lock
             // Sensitive requests are signed with the approval key, when there is one.
             model.presenceSigner = environment.access.map { EnclavePresenceSigner(store: $0.presenceKeys) }
             lockWatch = Task { [lock] in await lock.runIdleWatch() }
