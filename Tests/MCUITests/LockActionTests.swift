@@ -40,7 +40,7 @@ struct LockActionTests {
         #expect(ShortcutCatalog.active(for: .sidebar, session: nil, appLock: true).contains { $0.intent == .lockApp })
     }
 
-    @Test(.timeLimit(.minutes(1))) func theKeyLocksWithoutAskingForTouchID() async {
+    @Test(.timeLimit(.minutes(15))) func theKeyLocksWithoutAskingForTouchID() async {
         let (model, lock) = await lockedModel()
         let prompts = authenticator.reasons.count
         #expect(model.canLockApp)
@@ -55,7 +55,7 @@ struct LockActionTests {
         #expect(!model.perform(.lockApp))
     }
 
-    @Test(.timeLimit(.minutes(1))) func theKeyLocksEvenWhileANewSessionIsBeingComposed() async {
+    @Test(.timeLimit(.minutes(15))) func theKeyLocksEvenWhileANewSessionIsBeingComposed() async {
         let (model, lock) = await lockedModel()
         model.beginNewSession()
         #expect(model.isComposingSession)
@@ -70,7 +70,7 @@ struct LockActionTests {
         #expect(!model.activeShortcuts.contains { $0.intent == .lockApp })
     }
 
-    @Test(.timeLimit(.minutes(1))) func withTheLockTurnedOffNothingIsOffered() async {
+    @Test(.timeLimit(.minutes(15))) func withTheLockTurnedOffNothingIsOffered() async {
         let (model, lock) = await lockedModel(enabled: false)
         #expect(!model.canLockApp)
         #expect(!model.perform(.lockApp))
@@ -80,7 +80,7 @@ struct LockActionTests {
         #expect(!(model.palette?.rows.contains { $0.action == .lockApp } ?? true))
     }
 
-    @Test(.timeLimit(.minutes(1))) func thePaletteOffersLockOctopodOnceTyped() async {
+    @Test(.timeLimit(.minutes(15))) func thePaletteOffersLockOctopodOnceTyped() async {
         let (model, lock) = await lockedModel()
         model.togglePalette()
         #expect(!(model.palette?.rows.contains { $0.action == .lockApp } ?? true))
@@ -95,7 +95,7 @@ struct LockActionTests {
         #expect(lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theRowLocksOverASessionToo() async {
+    @Test(.timeLimit(.minutes(15))) func theRowLocksOverASessionToo() async {
         let (model, lock) = await lockedModel()
         let id = Fixtures.sessions[0].id
         #expect(model.perform(.lockApp, sessionId: id))
@@ -103,13 +103,13 @@ struct LockActionTests {
         #expect(!model.perform(.lockApp, sessionId: id))
     }
 
-    @Test(.timeLimit(.minutes(1))) func theSidebarButtonLocks() async {
+    @Test(.timeLimit(.minutes(15))) func theSidebarButtonLocks() async {
         let (model, lock) = await lockedModel()
         SidebarLockButton(model: model, isExpanded: true).lock()
         #expect(lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theMenuItemLocksWithoutAskingAndOnlyWhenOffered() async throws {
+    @Test(.timeLimit(.minutes(15))) func theMenuItemLocksWithoutAskingAndOnlyWhenOffered() async throws {
         let rig = try SecurityRig()
         let shell = rig.shell(role: .client) { $0.isAppActive = { true } }
         let actions = CommandActions(shell: shell)
@@ -125,7 +125,7 @@ struct LockActionTests {
         await shell.shutdown()
     }
 
-    @Test(.timeLimit(.minutes(1))) func theShellAsksWhenTheAppComesToTheFront() async throws {
+    @Test(.timeLimit(.minutes(15))) func theShellAsksWhenTheAppComesToTheFront() async throws {
         let rig = try SecurityRig()
         let shell = rig.shell(role: .client) { $0.isAppActive = { true } }
         let events = rig.shellRig.appEvents

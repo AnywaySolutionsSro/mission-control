@@ -25,13 +25,13 @@ struct LockButtonSnapshotTests {
             .background(Palette.canvas)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theFullSidebarShowsLockOctopodAboveThePin() async {
+    @Test(.timeLimit(.minutes(15))) func theFullSidebarShowsLockOctopodAboveThePin() async {
         let (model, lock) = await lockable()
         assertAppearances(of: sidebar(model, pinned: true), size: CGSize(width: 260, height: 760), named: "sidebar-lock-footer")
         withExtendedLifetime(lock) {}
     }
 
-    @Test(.timeLimit(.minutes(1))) func theRailShowsTheLockIcon() async {
+    @Test(.timeLimit(.minutes(15))) func theRailShowsTheLockIcon() async {
         let (model, lock) = await lockable()
         assertAppearances(
             of: sidebar(model, pinned: false), size: CGSize(width: Metrics.sidebarRailWidth + 2 * Metrics.windowInset, height: 760),

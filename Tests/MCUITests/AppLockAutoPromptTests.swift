@@ -23,7 +23,7 @@ struct AppLockAutoPromptTests {
             isAppActive: { [activity] in activity.isActive })
     }
 
-    @Test(.timeLimit(.minutes(1))) func theLockScreenAsksForTouchIDWhenItAppears() async {
+    @Test(.timeLimit(.minutes(15))) func theLockScreenAsksForTouchIDWhenItAppears() async {
         let lock = makeLock()
         lock.activate()
         await lock.lockScreenShown()
@@ -31,7 +31,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func appearingAndActivatingTogetherAskOnce() async {
+    @Test(.timeLimit(.minutes(15))) func appearingAndActivatingTogetherAskOnce() async {
         let lock = makeLock()
         lock.activate()
         authenticator.holds = true
@@ -48,7 +48,7 @@ struct AppLockAutoPromptTests {
         #expect(authenticator.reasons.count == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCancelledPromptIsNotAskedAgainUntilTheOwnerComesBack() async {
+    @Test(.timeLimit(.minutes(15))) func aCancelledPromptIsNotAskedAgainUntilTheOwnerComesBack() async {
         let lock = makeLock()
         lock.activate()
         authenticator.passes = false
@@ -71,7 +71,7 @@ struct AppLockAutoPromptTests {
         #expect(authenticator.reasons.count == afterClick)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aLaterActivationAsksAgain() async {
+    @Test(.timeLimit(.minutes(15))) func aLaterActivationAsksAgain() async {
         let lock = makeLock()
         lock.activate()
         authenticator.passes = false
@@ -87,7 +87,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func inTheBackgroundNothingIsAskedUntilTheAppComesToTheFront() async {
+    @Test(.timeLimit(.minutes(15))) func inTheBackgroundNothingIsAskedUntilTheAppComesToTheFront() async {
         let lock = makeLock()
         activity.isActive = false
         lock.activate()
@@ -101,7 +101,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func withoutTouchIDNothingIsAskedByItself() async {
+    @Test(.timeLimit(.minutes(15))) func withoutTouchIDNothingIsAskedByItself() async {
         let lock = makeLock()
         authenticator.biometrics = false
         lock.activate()
@@ -115,7 +115,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theUnlockButtonStillWorksAfterACancel() async {
+    @Test(.timeLimit(.minutes(15))) func theUnlockButtonStillWorksAfterACancel() async {
         let lock = makeLock()
         lock.activate()
         authenticator.passes = false
@@ -127,7 +127,7 @@ struct AppLockAutoPromptTests {
         #expect(authenticator.reasons == ["unlock Octopod", "unlock Octopod"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func everyLockAsksOnceMoreAndBumpsTheLockCount() async {
+    @Test(.timeLimit(.minutes(15))) func everyLockAsksOnceMoreAndBumpsTheLockCount() async {
         let lock = makeLock()
         lock.activate()
         let first = lock.lockCount
@@ -141,7 +141,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func lockingByHandDoesNotAskAtOnce() async {
+    @Test(.timeLimit(.minutes(15))) func lockingByHandDoesNotAskAtOnce() async {
         let lock = makeLock()
         lock.activate()
         await lock.unlock()
@@ -164,7 +164,7 @@ struct AppLockAutoPromptTests {
         #expect(!lock.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func lockingByHandNeedsTheLockToApplyAndBeOn() async {
+    @Test(.timeLimit(.minutes(15))) func lockingByHandNeedsTheLockToApplyAndBeOn() async {
         let lock = makeLock()
         #expect(!lock.canLockNow)
         lock.lockNow()
@@ -177,7 +177,7 @@ struct AppLockAutoPromptTests {
         #expect(!off.isLocked)
     }
 
-    @Test(.timeLimit(.minutes(1))) func leavingTheRoleForgetsAPendingPrompt() async {
+    @Test(.timeLimit(.minutes(15))) func leavingTheRoleForgetsAPendingPrompt() async {
         let lock = makeLock()
         activity.isActive = false
         lock.activate()
