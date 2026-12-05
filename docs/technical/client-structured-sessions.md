@@ -862,6 +862,25 @@ the viewport to the host. What scrolling did cost, and what changed:
   nothing is sized or placed. The conversation's own containers (`HeldWidth`, `SizingProbe`)
   keep the default: they are asked their guides only at the size they were just laid out
   at, which SwiftUI answers from its cache.
+- **A layout pass measures nothing it is not placing (LOOP1).** Measured on the MacBook
+  with the laptop benchmark, every layout pass of the window took about 80 ms. Any state
+  change starts one (a row's hover, the follower, the clock), and so does every frame of a
+  panel's move. Each pass sized the whole content again at other sizes:
+  - The banners' `.safeAreaInset(edge: .top)` asked the content for its minimum height
+    (`InsetViewLayout.primaryMinimum`) to place them. `TopBannersLayout`
+    (`Sources/MCUI/Views/TopBanners.swift`) now puts the banners at their own height on
+    top and the content in the rest. Given a size, it answers with that size without
+    asking the content.
+  - The stacks around the session view and the conversation asked them for their
+    smallest and largest sizes (proposals of 0 and infinity). Behind `.frame(maxWidth:
+    .infinity, maxHeight: .infinity)` that reached the whole subtree, and the header's
+    `ViewThatFits` built its choices again for each width. The conversation now sits in
+    `FillLayout` (`Sources/MCUI/Views/FillLayout.swift`, `.fillsProposal()`), which
+    answers a given size, infinity included, with itself. It asks its content only for an
+    unspecified (ideal) dimension.
+  - Both layouts return nil from `explicitAlignment`, as
+    `WindowMinimum` does (FEEL4). Without that, a stack's alignment question placed the
+    window's content a second time on every frame of a panel's move.
 - **Scrolling writes observed state only when something shown changes.**
   `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)` writes the store's
   `follower` only when it changes (following stops or starts, the pill comes or goes). The
@@ -938,6 +957,78 @@ saved as `MissionControl.performanceDiagnostics`; also a launch argument,
   `timelineApplies`, `writes`, `bodies`, `sent`, `received`, `items`, `answerTime`. Counted
   kinds read `name:count`, sorted; `-` is none. Pongs and acknowledgements never reach the
   main actor; only round trips the tile shows are counted (`latency`).
+
+### The laptop benchmark (LOOP1)
+
+`--octopod-benchmark scroll` measures scrolling and panel motion in the running app, on the
+screen it runs on. Without the flag nothing changes: `AppEnvironment.benchmark` is nil and
+no run starts. The live environment (`Sources/Octopod/OctopodApp.swift`) parses the
+arguments with `BenchmarkOptions.parse` (`Sources/MCUI/Benchmark/BenchmarkOptions.swift`):
+
+- `--benchmark-session <id>`: the conversation to scroll. Without it the run opens the
+  three newest live conversations (not terminal sessions) and the three dearest
+  (`costUSD`), and keeps the one with the most rows held.
+- `--benchmark-seconds <5…300>`: how long it scrolls (20).
+- `--benchmark-screen current|builtin|external`: where the window goes first.
+- `--benchmark-tag <name>`: names the files (`result-<name>.json`); without it, the UTC time.
+- Ids and tags are 1 to 64 of `A-Z a-z 0-9 . _ -`. A bad or unknown `--benchmark-…` flag
+  still runs, only to write a result that names it, and quit.
+
+`AppShell` starts a `BenchmarkRun` (`Sources/MCUI/Benchmark/BenchmarkRun.swift`) when the
+launch asks for one. It talks to the app only through `BenchmarkApp`
+(`Sources/MCUI/Benchmark/BenchmarkApp.swift`; `ShellBenchmarkApp` in the app), which can
+open a conversation, hide and show the sessions list, pin and unpin the sidebar without
+saving it (`SidebarLayout.setPinned(_:saving:)`), and turn the diagnostics' probe on for the
+run without touching the setting. It never sends a message, approves, answers, starts or
+ends a session. Opening a conversation sends what opening it by hand sends (`watchTimeline`
+and the reads that follow).
+
+The run, in order:
+
+1. Waits up to 120 s for a role, an unlocked app (it never measures behind the app lock),
+   the connection and the sessions.
+2. Opens the chosen conversation and waits for its rows (10 s).
+3. Moves the window to the asked screen, centred at its own size (`BenchmarkWindow`), and
+   finds the conversation: the largest scroll view whose content is taller than it shows.
+   If the pointer is on that screen, it moves the window so the pointer rests on the
+   conversation, as a hand on a trackpad does (`pointerOverConversation`).
+4. Measures, phase by phase (`BenchmarkPhase`): `idle` (2 s), `scroll`, `sessionList` (six
+   toggles, 0.8 s apart), `sidebar` (six toggles) and `resize` (three steps of 120 pt
+   narrower, three back, 0.5 s apart). Panels end as they began, and the window goes back
+   to its frame.
+5. Writes the result and quits (`NSApplication.terminate`), also when it stops early: the
+   result's `error` says why.
+
+Scrolling (`ScrollDriver`, `Sources/MCUI/Benchmark/ScrollDriver.swift`) sends real
+`scrollWheel` events to the conversation's `NSScrollView`: `CGEvent`s, continuous, in pixels,
+at the scroll view's centre, about one per frame. `ScrollGesture` shapes them: 1,400 pt/s
+up for 1.2 s, coasting for 0.45 s, a 0.15 s pause, then the same down. The events carry no
+gesture phases: with phases, `NSScrollView` hands the gesture to AppKit's concurrent
+tracking, which then waits for the rest of the gesture from the window server, where an app
+cannot put events. Each event scrolls the clip view at once, as a precise mouse wheel
+does. `distancePt` is how far the content really moved.
+
+What is recorded (`BenchmarkRecorder`, `Sources/MCUI/Benchmark/BenchmarkRecorder.swift`):
+
+- Every frame's gap, from a display link on the window (`BenchmarkFrameClock`), against the
+  screen's own rate. A gap over 1.5 budgets is a frame over budget.
+- The main thread's awake time, from a run-loop observer (`MainThreadBusyMeter`).
+- This process's CPU (`getrusage`, every thread), per second and per phase, in % of one core.
+- Each second, the diagnostics probe's counts (`PerfDiagnostics.onSecond`, called before
+  the probe starts the next second; diagnostics also write `client-perf.log` as usual).
+
+The result (`BenchmarkResult`, `Sources/MCUI/Benchmark/BenchmarkResult.swift`) is sorted,
+indented JSON: `environment` (screen name, built in or not, scale, refresh rate, budget,
+window size, link, pointer over the conversation, app version, macOS), `scroll` (session id,
+rows, events, distance, document height), `summary` (the scroll phase), `phases`,
+`longFramesByPhase` and `perSecond`. Each phase and second has `frames` (`p50Ms`, `p95Ms`,
+`p99Ms`, `longestMs`, `overBudget`, `overBudgetPercent`), `mainBusyMs`, `cpuPercent` and
+`probe` (layouts, minimum-size questions and their times, scrolls, writes, bodies, messages).
+`BenchmarkOutput` writes `result-<tag>.json` and `status-<tag>.txt` (the current phase, then
+`done`) to `~/octopod-loop`, the folder 0700 and the files 0600, opened with `O_NOFOLLOW`.
+
+The loop that installs and runs it on the MacBook is `scripts/laptop-loop.sh`
+(docs/technical/testing.md).
 
 ### Appended text
 

@@ -140,14 +140,15 @@ public final class SidebarLayout {
         setPinned(!isPinned)
     }
 
-    /// Pins or unpins and saves the choice. Unpinning keeps the sidebar open only while
-    /// the pointer is on it, and keeps its width in the layout until then (`holdsSlot`).
-    public func setPinned(_ pinned: Bool) {
+    /// Pins or unpins and saves the choice (unless `saving` is false: the laptop
+    /// benchmark's toggles). Unpinning keeps the sidebar open only while the pointer is on
+    /// it, and keeps its width in the layout until then (`holdsSlot`).
+    public func setPinned(_ pinned: Bool, saving: Bool = true) {
         pendingHover?.cancel()
         pendingHover = nil
         holdsSlot = !pinned && isPointerInside && (isPinned || holdsSlot)
         isPinned = pinned
         isHoverExpanded = isPointerInside
-        persist(pinned)
+        if saving { persist(pinned) }
     }
 }

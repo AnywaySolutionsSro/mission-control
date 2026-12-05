@@ -62,7 +62,9 @@ struct Sidebar: View {
         // Over the content, a near-opaque backing keeps the labels legible.
         .background(layout.isOverlaying ? Layers.sheet : .clear, in: shape)
         .flatLayer(shape, fill: Layers.rail)
-        .shadow(color: .black.opacity(layout.isOverlaying ? 0.28 : 0), radius: 22, x: 6)
+        // Only while it overlays: a clear shadow is still a blurred layer, drawn again at
+        // every width while the sidebar pins or unpins (LOOP1).
+        .shadow(color: .black.opacity(layout.isOverlaying ? 0.28 : 0), radius: layout.isOverlaying ? 22 : 0, x: layout.isOverlaying ? 6 : 0)
         .contentShape(shape)
         // A click in the sidebar closes what is open over the session (the palette, the
         // shortcut overlay): focus returns where it was, then the click does its own work.
