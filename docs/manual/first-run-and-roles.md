@@ -60,8 +60,23 @@ On the laptop Octopod locks with Touch ID or your Mac's password:
 - when it starts;
 - when the Mac sleeps, wakes or its screen locks;
 - after 15 minutes without a key or click in the app (change this in Settings › Security);
-- when you choose **Octopod › Lock Now** (⌃⌘L).
+- when you lock it yourself (see below).
 
 Locked, the window, Settings and the menu bar show nothing of your sessions. The lock screen says **Octopod is locked** and offers **Unlock**. Your sessions keep running on the Studio.
+
+When the lock screen comes up (at launch, after sleep or wake, or after the idle time), Octopod asks for Touch ID at once, so you don't have to click **Unlock** first. It asks once. If you cancel, or Touch ID fails, it doesn't ask again by itself: click **Unlock**, or switch to another app and come back to Octopod, which asks again. While Octopod is in the background it doesn't ask; it asks when you bring it to the front. A Mac without Touch ID (or with no finger enrolled) asks only when you click **Unlock**, with your password.
+
+### Locking it yourself
+
+You can lock the app at any time while the lock is on:
+
+- **Lock Octopod** at the bottom of the sidebar, above **Keep sidebar open**. With the sidebar collapsed it is the lock icon in the rail. Its tooltip is "Lock Octopod (⌃⌘L)".
+- **Octopod › Lock Octopod** in the menu bar.
+- ⌃⌘L, from anywhere in the window.
+- **Lock Octopod** in the command palette (⌘K): type "lock".
+
+Locking hides everything at once, as the idle lock does. Because you chose to lock, Octopod doesn't ask for Touch ID straight away: click **Unlock**, or switch to another app and come back, and it asks then.
+
+When **Lock with Touch ID** is off in Settings › Security, the button, the menu item, the shortcut and the palette row are not offered. The Studio has none of them.
 
 The Studio has no app lock. Settings › Security on the Studio says "The app lock is for the laptop."

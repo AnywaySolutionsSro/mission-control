@@ -19,6 +19,7 @@ extension AppModel {
         case .openProject(let path): openProject(path)
         case .supervisor(let row): performSupervisorRow(row)
         case .startStep(let id): startStep(id)
+        case .lockApp: return lockApp()
         case .askSupervisor(let text): askSupervisor(text, context: supervisorContext(for: supervisorTarget), returnTo: .none)
         }
         return true

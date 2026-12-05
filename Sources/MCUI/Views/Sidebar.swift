@@ -47,6 +47,10 @@ struct Sidebar: View {
             if let settings {
                 SidebarThemeSwitch(settings: settings, isExpanded: expanded)
             }
+            // Only while the laptop's app lock is offered: on the Studio, or with the lock off, none.
+            if model.canLockApp {
+                SidebarLockButton(model: model, isExpanded: expanded)
+            }
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
             // The round trip changes with every heartbeat: only the tile reads it.

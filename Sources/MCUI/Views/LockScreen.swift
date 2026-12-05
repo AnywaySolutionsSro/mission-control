@@ -43,6 +43,8 @@ struct LockScreen: View {
         .overlay(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(isWaiting: false) }
+        // Touch ID is asked for at once, once per lock (`AppLock.lockScreenShown`).
+        .task(id: lock.lockCount) { await lock.lockScreenShown() }
     }
 
     static func buttonTitle(isAuthenticating: Bool) -> String {
