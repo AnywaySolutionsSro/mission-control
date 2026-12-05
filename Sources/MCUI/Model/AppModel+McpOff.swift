@@ -40,11 +40,16 @@ extension AppModel {
     /// is turned off in Octopod in one step. After Touch ID they leave the banner at once and
     /// are sent when the Undo toast goes; Undo brings them back and sends nothing.
     public func dontAskForMcp(sessionId: String) {
-        guard let session = liveSession(sessionId), canTurnOffMcp(session.agent) else { return }
+        guard let session = liveSession(sessionId), canTurnOffMcp(session.agent), !mcpOff.asking else { return }
         let names = Self.signInServers(catalog(for: sessionId), off: mcpOffNames(session.agent))
         guard !names.isEmpty else { return }
         let agent = session.agent
-        prove(.mcpUse(agent: agent, names: names, off: true), reason: Self.mcpOffReason) { [weak self] proof in
+        // One prompt at a time: a second click while Touch ID asks is ignored.
+        mcpOff.asking = true
+        prove(.mcpUse(agent: agent, names: names, off: true), reason: Self.mcpOffReason, declined: { [weak self] in
+            self?.mcpOff.asking = false
+        }) { [weak self] proof in
+            self?.mcpOff.asking = false
             self?.holdMcpOff(names, agent: agent, proof: proof)
         }
     }
@@ -68,6 +73,13 @@ extension AppModel {
         }
         names.forEach { mcpOff.ask($0, agent: agent, off: true) }
         onSend(.setMcpServersOff(agent: agent, names: names, off: true, proof: proof))
+    }
+
+    /// The open sheet says why a change was refused, on the tab of the agent it was for
+    /// (`HostErrorSubject.itemId` is the agent).
+    func mcpOffFailed(_ subject: HostErrorSubject, _ message: String) {
+        if let agent = subject.itemId.flatMap(AgentKind.init(rawValue:)), agent != .unknown { mcp.show(agent: agent) }
+        mcp.failed(RequestName.setMcpServersOff, message)
     }
 
     /// The servers of `catalog` that need a sign-in and are not off in Octopod, each once.

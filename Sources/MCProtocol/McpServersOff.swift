@@ -3,8 +3,8 @@ import Foundation
 /// The MCP servers the owner turned off in Octopod for one agent (`HostFeature.mcpUseInOctopod`,
 /// `ServerMessage.mcpServersOff`). Octopod keeps the set in its own host config, never in the
 /// agent's files, and turns each listed server off in every session of the agent through the
-/// session's own switch (Claude's `mcp_toggle`). The agent's configuration is unchanged: a
-/// terminal session, or the server in claude.ai, still has it.
+/// session's own switch (Claude's `mcp_toggle`). Octopod writes none of the agent's files;
+/// whether Claude Code itself remembers the switch per project is not confirmed.
 public struct McpServersOff: Codable, Sendable, Hashable {
     /// At most this many names per agent.
     public static let maxNames = 128

@@ -16,6 +16,8 @@ public final class McpOffModel {
     public private(set) var host: [AgentKind: Set<String>] = [:]
     public private(set) var held: [AgentKind: Set<String>] = [:]
     public private(set) var asked: [AgentKind: [String: Bool]] = [:]
+    /// The banner's **Don't ask for these** is waiting for Touch ID: another click is ignored.
+    var asking = false
 
     public init() {}
 

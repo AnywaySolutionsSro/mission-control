@@ -67,7 +67,7 @@ extension AppModel {
         if subject.answers(RequestName.setMcpServersOff) {
             // The switches show the host's set again; an open sheet says why, else a toast.
             mcpOff.refused()
-            if mcp.sheet != nil { return mcp.failed(RequestName.setMcpServersOff, CardText.plain(error.message, maxLength: Limits.toast)) }
+            if mcp.sheet != nil { return mcpOffFailed(subject, CardText.plain(error.message, maxLength: Limits.toast)) }
         }
         if let request = subject.request, Self.mcpRequests.contains(request) {
             // The sheet says it; no toast as well.
