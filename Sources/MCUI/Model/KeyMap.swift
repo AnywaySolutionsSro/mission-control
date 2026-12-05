@@ -36,6 +36,7 @@ public struct KeyInput: Hashable, Sendable {
     public static let up = KeyInput(key: KeyEquivalent.upArrow.character, modifiers: [])
     public static let down = KeyInput(key: KeyEquivalent.downArrow.character, modifiers: [])
     public static let right = KeyInput(key: KeyEquivalent.rightArrow.character, modifiers: [])
+    public static let left = KeyInput(key: KeyEquivalent.leftArrow.character, modifiers: [])
     public static let end = KeyInput(key: KeyEquivalent.end.character, modifiers: [])
     public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
     public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
@@ -198,6 +199,10 @@ public enum KeyIntent: Hashable, Sendable {
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
     /// list again, `a` shows the other agent's.
     case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
+    /// The full table view: ← / → move between cells (↑ / ↓ are `movePrevious` / `moveNext`),
+    /// ⇧ with an arrow extends the selection, ⌘A selects every cell, ⌘C copies the selection,
+    /// Return sorts by the selected cell's column.
+    case moveLeft, moveRight, extendUp, extendDown, extendLeft, extendRight, selectAllCells, copySelection, sortColumn
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -225,6 +230,7 @@ public enum KeyIntent: Hashable, Sendable {
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
         .toggleGoalsColumn, .toggleFeedColumn, .toggleInspector,
         .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
+        .moveLeft, .moveRight, .extendUp, .extendDown, .extendLeft, .extendRight, .selectAllCells, .copySelection, .sortColumn,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

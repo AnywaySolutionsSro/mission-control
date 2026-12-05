@@ -208,6 +208,8 @@ struct ReviewMarkdownBlockView: View {
                 .overlay(alignment: .leading) { Rectangle().fill(Palette.strokeStrong).frame(width: 3) }
         case .rule:
             Rectangle().fill(Palette.stroke).frame(height: 1)
+        case .table(let table):
+            MarkdownTableView(table: table)
         }
     }
 

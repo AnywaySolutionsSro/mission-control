@@ -10,6 +10,8 @@ public enum MarkdownBlock: Hashable, Sendable {
     case code(language: String?, text: String)
     case quote(AttributedString)
     case rule
+    /// A GFM pipe table.
+    case table(MarkdownTable)
 }
 
 extension MarkdownBlock {
@@ -23,6 +25,7 @@ extension MarkdownBlock {
         case .bulletList(let items): .bulletList(items.map(Self.inert))
         case .numberedList(let start, let items): .numberedList(start: start, items.map(Self.inert))
         case .quote(let text): .quote(Self.inert(text))
+        case .table(let table): .table(table.mapText(Self.inert))
         case .code, .rule: self
         }
     }

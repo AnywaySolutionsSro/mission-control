@@ -135,6 +135,7 @@ struct PlanApprovalTests {
         switch block {
         case .paragraph(let text), .heading(_, let text), .quote(let text): text
         case .bulletList(let items), .numberedList(_, let items): items.reduce(AttributedString(), +)
+        case .table(let table): table.header.map(\.text).reduce(AttributedString(), +)
         case .code, .rule: nil
         }
     }

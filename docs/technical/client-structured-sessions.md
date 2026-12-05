@@ -1086,7 +1086,8 @@ Its output is always the output of `MarkdownRenderer.render` for the same text.
 - A block is closed when the parser read nothing at or after the last line to make it.
   `MarkdownBlockParser.spans` gives the lines of each block. A list is closed when the next
   block starts before the last line. Any other block is closed when the line that ended it
-  comes before the last line.
+  comes before the last line. A block that a table follows is closed only once the table's
+  delimiter row comes before the last line: a table ends a paragraph or a list there.
 - The tail is sanitized behind a sentinel (`"X\n"`: a visible character and a line break),
   so the tail starts a line and its indentation is kept as the whole text would keep it.
 - Blocks close only while the text has no C0 or C1 control other than tab and line feed, and
@@ -1115,6 +1116,73 @@ rendering's generation and the block's index); two views with the same stamp are
 without comparing text. A conversation row's text (`AssistantText` with a row id) sets
 `Transaction.animation` to nil (`MarkdownBlocksView.still`), so text that arrives is never
 animated.
+
+### Tables
+
+GFM pipe tables are a block of their own, `MarkdownBlock.table(MarkdownTable)`
+(`Sources/MCUI/Model/Timeline/MarkdownTable.swift`).
+
+- **Parsing.** `MarkdownTableRow` (`MarkdownTableRow.swift`) splits a row into cells. Outer
+  pipes are optional. `\|` is a pipe in a cell, also inside inline code. A pipe inside a code
+  span that closes on the same line does not split the cell either (a lenient step past GFM);
+  backtick runs are indexed once, so a row is split in linear time. A table starts at a row
+  with a pipe followed by a delimiter row with as many cells (`startsTable`); it ends a
+  paragraph or a list there. It goes on while lines are not blank, hold a pipe and start no
+  fence, heading or quote (`continues`). Missing cells are empty; extra cells are dropped.
+- **Cells.** `MarkdownTableBuilder.cell` bounds the source, makes escaped pipes plain, renders
+  it with `MarkdownInline.renderCell` (the inline parser only when the cell holds a markup
+  character or `www.`; otherwise only `sanitizeRun`, which is what the parser makes of it),
+  then `MarkdownBlock.inert`: a link reads as its text and its URL, and nothing opens. Each
+  cell keeps its plain text and its source with pipes escaped.
+- **Limits.** `MarkdownRenderer.Limits.tableColumns` (32), `tableRows` (1,000) and
+  `tableCell` (1,000 characters). Cut rows and columns are counted (`droppedRows`,
+  `droppedColumns`). A table counts as one block towards `Limits.blocks`.
+- **Measuring.** Each column's width in character units (an East Asian wide character or an
+  emoji counts two) is measured when the table is parsed: `inlineMeasures` (the header and
+  the first `MarkdownTable.inlineRows`, 20) and `fullMeasures`. The table sits in
+  `MarkdownCache` with the rest of the reply, so it is parsed and measured once.
+- **Column widths.** `TableColumnLayout` turns the measures into points (7 pt a unit, plus
+  16 pt padding): natural widths capped at a maximum, minimums from the longest word. With
+  room, the natural widths; with less, each column gets its minimum plus a share of the rest
+  in proportion to what it wants; with less still, the minimums.
+
+`MarkdownTableView` (`Views/Session/MarkdownTableView.swift`) draws a table in the
+conversation: a toolbar (label, "N rows × M columns", **Copy** as Markdown, **Open**), then the
+grid, then "Show all N rows" when the table has more rows than it shows. The grid is a
+`ViewThatFits`: a `TableGridLayout` that fits the width (its ideal width is the sum of the
+minimums), else the same layout at natural widths in a sideways `ScrollView`.
+`TableGridLayout` (`TableGridLayout.swift`) places the cells (`TableCellView`) row by row; a
+row is as tall as its tallest cell at the column widths. Its cache keeps the widths and row
+heights per width offered (4 at most), so a layout pass at the same width measures nothing.
+Cells are selectable text. A double-click on the table, **Open** and "Show all" call the
+`TableOpener` in the environment.
+
+`TableViewerHost` (`Views/Session/TableViewerSheet.swift`), on `RootView`, puts the opener in
+the environment and shows `TableViewerSheet` as a sheet. The app has no second window, and a
+sheet goes away with the window's content when the app locks. `TableViewerModel`
+(`Model/Timeline/TableViewerModel.swift`) holds its state:
+
+- `order`: the rows shown, filtered (`setFilter`: a cell containing the text, ignoring case
+  and diacritics), then sorted (`TableSort`, `TableSort.swift`: a header click goes
+  ascending, descending, off; cells that read as numbers compare as numbers, numbers before
+  text, text with `localizedStandardCompare`, empty cells last, ties in table order).
+- The selection: a rectangle between `anchor` and `cursor`, by position in `order`. A filter
+  or sort change clears it.
+- `widths`: the full view's natural widths plus room for the sort arrow; a drag on a header's
+  right edge sets one between 40 and 2,000 points.
+- Keys: `handle` reads `AssistantKeys.intent(for:in: .tableViewer)`, rows of
+  `ShortcutCatalog.tableView`. ⌘C from the Edit menu goes through `onCopyCommand`
+  (`copySelectionProviders`).
+
+`TableExport` (`TableExport.swift`) writes the text: Markdown from the cells' sources (header,
+alignment row, pipes escaped); CSV per RFC 4180 with line feeds; TSV with tabs, a tab or line
+break in a field made a space. CSV and TSV fields that a spreadsheet would read as a formula
+(`=`, `+`, `-`, `@`, tab, carriage return, and not a number) get a leading `'`. **All** copies
+the header and the rows shown; **Selection** copies the selected cells (Markdown adds the
+selected columns' header). With nothing selected, a selection copy copies everything.
+
+`ScrollFeelTests.scrollingTablesStaysWithinTheFrameBudget` scrolls a conversation with
+narrow, wide and long tables within the same per-frame budget as without them.
 
 ### Scrolling
 

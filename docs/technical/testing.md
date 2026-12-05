@@ -397,6 +397,8 @@ The live checks the owner walks at install time are in `docs/notes/live-checks.m
 
 ## The laptop loop: scripts/laptop-loop.sh
 
+The script is kept but unused: the MacBook loop is not run any more. Known issue: it quits Octopod on the MacBook by name (`pkill -x Octopod`), so it could stop an Octopod the owner opened in the gap after its check; fix that before using it again. The benchmark run itself writes no `client-perf.log` (its diagnostics have no writer; it takes its data through `onSecond`), and it stops with an error if the app locks between phases.
+
 `scripts/laptop-loop.sh` measures the laptop client on the owner's MacBook from the Studio.
 It reaches the MacBook only through the ssh host `octopod-macbook` and refuses any other
 (`--host`).

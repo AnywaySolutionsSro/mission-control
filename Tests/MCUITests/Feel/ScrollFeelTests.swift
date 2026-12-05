@@ -48,11 +48,24 @@ struct ScrollFeelTests {
         }
     }
 
-    static func client(remote: Bool, scale: CGFloat, answerDelay: Duration = .zero) async throws -> Client {
+    /// `count` items as `history`, with a table in every third reply: a narrow one, one wider
+    /// than the conversation (it scrolls sideways) and one longer than the 20 rows shown.
+    static func historyWithTables(_ count: Int) -> [TimelineItem] {
+        let tables = [TableSamples.narrow, TableSamples.wide, TableSamples.long]
+        return history(count).enumerated().map { index, item in
+            guard index % 12 == 5 else { return item }
+            return TimelineFixtures.assistant(
+                item.id, TimeInterval(index * 3), "Results:\n\n" + tables[(index / 12) % tables.count] + "\n\nDone.")
+        }
+    }
+
+    static func client(
+        remote: Bool, scale: CGFloat, answerDelay: Duration = .zero, history items: [TimelineItem] = history(400)
+    ) async throws -> Client {
         let clock = FeelClock()
         let model = AppModel(now: clock.now, clock: { clock.now })
         let linkClock = LinkClock(stepPerRead: .microseconds(1))
-        let link = IdleStudio(session: session, clock: linkClock, history: history(400), answerDelay: answerDelay)
+        let link = IdleStudio(session: session, clock: linkClock, history: items, answerDelay: answerDelay)
         let coordinator = AppCoordinator(
             role: remote ? .client : .host, model: model,
             makeConnection: { _ in
@@ -132,6 +145,27 @@ struct ScrollFeelTests {
         let width = Self.listWidth(client)
         #expect(client.probe.sizings.allSatisfy { $0.width == width }, "sized at \(client.probe.sizings)")
         // Per frame, at 120 Hz: 8 ms (times the gate's headroom).
+        let perFrame = (up + down) / 180
+        #expect(perFrame <= FeelBudget.allowed(FeelBudget.promotionFrame), "main thread per frame: \(perFrame)")
+        await client.stop()
+    }
+
+    /// TBL1: a conversation with tables (narrow, wide and long) scrolls within the same
+    /// budget: the tables' grids were measured once per width when their rows came into
+    /// view, nothing outside the conversation is drawn, and the conversation is measured at
+    /// its own width only.
+    @Test(.timeLimit(.minutes(15)))
+    func scrollingTablesStaysWithinTheFrameBudget() async throws {
+        let client = try await Self.client(remote: true, scale: 2, history: Self.historyWithTables(400))
+        client.probe.reset()
+        let up = await Self.scroll(client, by: -60, frames: 90)
+        let down = await Self.scroll(client, by: 60, frames: 90)
+        await IdleClientTests.settle(client.host)
+        for site in Self.outside {
+            #expect(client.probe.count(site) == 0, "\(site) drawn \(client.probe.count(site)) times while scrolling")
+        }
+        let width = Self.listWidth(client)
+        #expect(client.probe.sizings.allSatisfy { $0.width == width }, "sized at \(client.probe.sizings)")
         let perFrame = (up + down) / 180
         #expect(perFrame <= FeelBudget.allowed(FeelBudget.promotionFrame), "main thread per frame: \(perFrame)")
         await client.stop()
