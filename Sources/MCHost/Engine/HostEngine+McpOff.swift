@@ -105,7 +105,7 @@ extension HostEngine {
 
     /// Turns `names` off (or back on) in every running session of `agent` that lists them.
     private func toggleRunning(_ agent: AgentKind, _ names: Set<String>, enabled: Bool) {
-        for session in ((try? store.sessions()) ?? []).filter({ $0.agent == agent }).sorted(by: { $0.id < $1.id }) {
+        for session in storedSessions(of: agent).sorted(by: { $0.id < $1.id }) {
             guard let (driver, generation) = mcpOffDriver(session) else { continue }
             let listed = (compose.mcp[session.id] ?? []).map(\.name).filter(names.contains)
             guard !listed.isEmpty else { continue }

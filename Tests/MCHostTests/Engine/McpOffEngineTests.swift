@@ -218,6 +218,31 @@ extension HostEngine {
 
     // MARK: Running sessions
 
+    @Test func onlyLiveSessionsThatListTheServerAreToggledAndACatalogAsksOnce() async throws {
+        let quiet = ComposeAgent()
+        quiet.greeting = [.catalog(Self.catalog()), .catalog(Self.catalog())]
+        let log = DriveLog()
+        let listing = Self.agent(listing: Self.servers([(Self.gmail, .disabled)]))
+        listing.outputs[.mcpToggle] = nil
+        let drivers = ComposeDrivers([quiet, listing])
+        let h = try await EngineHarness(scripts: [:], drivers: drivers.drivers, log: log.sink)
+        defer { h.cleanup() }
+        try h.config.save(to: h.paths.config)
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: ["x"], off: true))
+        // A session stored but not running, one that lists nothing, and one that lists the server.
+        try h.addSession(id: "stored-only")
+        let quietId = try await h.start()
+        #expect(await eventually { Self.lists(quiet) == 1 })
+        try await h.start()
+        #expect(await eventually { await h.engine.mcpOffAsked(quietId)?.listed == true })
+        // Two catalogs in one launch: asked once.
+        #expect(Self.lists(quiet) == 1)
+        _ = await h.engine.handle(.setMcpServersOff(agent: .claude, names: [Self.gmail], off: false))
+        // Back on, refused by the agent: logged, nothing else.
+        #expect(await eventually { log.contains("refused to turn 1 MCP server(s) on") })
+        #expect(Self.toggles(quiet).isEmpty && Self.toggles(listing) == [.mcpToggle(server: Self.gmail, enabled: true)])
+    }
+
     @Test func aChangeReachesRunningSessionsThatListTheServer() async throws {
         let listing = Self.agent(listing: Self.servers([(Self.gmail, .needsAuth), ("files", .connected)]))
         let other = Self.agent(listing: Self.servers([("files", .connected)]))

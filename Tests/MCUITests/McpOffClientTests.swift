@@ -151,6 +151,23 @@ struct McpOffClientTests {
         #expect(sent.all.last == .runCommand(sessionId: Self.claude, command: .mcpLogin(server: "web")))
     }
 
+    @Test func aSwitchWhoseStudioWentDuringTouchIDIsNotSent() async {
+        let model = makeModel(signer: FakePresenceSigner())
+        model.setMcpServer(Self.gmail, use: false, agent: .claude)
+        model.apply(.reconnecting(attempt: 1))
+        await confirmed(model)
+        #expect(offRequests.isEmpty && model.mcpOff.asked.isEmpty)
+    }
+
+    @Test func nothingToFlipOrAskForDoesNothing() {
+        let model = makeModel()
+        model.openMcpServers(projectPath: nil)
+        #expect(model.mcpKey(.character("u")))
+        // A session with no catalog yet has nothing to turn off.
+        model.dontAskForMcp(sessionId: Self.claude)
+        #expect(offRequests.isEmpty && model.toast == nil)
+    }
+
     @Test func theSheetsKeyFlipsTheSelectedServer() {
         let model = makeModel()
         model.openMcpServers(projectPath: nil)
