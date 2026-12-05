@@ -207,8 +207,10 @@ extension ServerMessage {
                 async let second = r.act(id)
                 #expect(await eventually { r.gate.withLock { $0.asked } == 2 })
                 r.gate.withLock { $0.open = true }
-                let replies = await [first, second].sorted { $0.count < $1.count }
-                #expect(replies == [[], [.error(SupervisorService.proposalDone)]])
+                // Either act may win: one carries it out, the other is told it was done.
+                let replies = await [first, second]
+                #expect(replies.filter(\.isEmpty).count == 1)
+                #expect(replies.filter { $0 == [.error(SupervisorService.proposalDone)] }.count == 1)
             }
             #expect(try r.board.board().count == 1)
             #expect(try r.notes.memory(projectPath: r.path).count == 1)
@@ -781,8 +783,10 @@ extension ServerMessage {
         let start = ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin)
         async let first = engine.handle(start)
         async let second = engine.handle(start)
-        let replies = await [first, second].sorted { $0.count < $1.count }
-        #expect(replies.count == 2 && replies[0].isStarted && replies[1] == [.error(SupervisorService.alreadyStarted)])
+        // Either click may win: one starts the session, the other is told it already started.
+        let replies = await [first, second]
+        #expect(replies.filter(\.isStarted).count == 1)
+        #expect(replies.filter { $0 == [.error(SupervisorService.alreadyStarted)] }.count == 1)
         #expect(try harness.store.sessions().count == 1)
         let session = try #require(try harness.store.sessions().first)
         #expect(try BoardStore(store: harness.store).board()[0].steps[0].sessionId == session.id)
