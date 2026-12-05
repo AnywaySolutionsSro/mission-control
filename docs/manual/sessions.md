@@ -61,10 +61,22 @@ A name is at most 60 characters, on one line. An empty name goes back to the gen
 
 Pick a session in **Sessions** (⌘2), on Home, on a project page, or in the sidebar.
 
-The session header shows the name, the status, the agent and the permission mode, plus:
+The **Sessions** title, the number of sessions, search and **New session** sit on one slim line at the top of the page.
 
+The session header is one line. From left to right:
+
+- the button that hides or shows the sessions list;
+- the name (and the short id, when you named the session);
+- the status: **idle**, **waiting on you**, or **working · STEP** with the plan's current step;
+- the agent, the permission mode, and **N agents** while subagents or background tasks run (a click opens the Agents view);
+- the project and its branch;
+- the model and how full the context is ("claude-opus-5-5 · 14% context");
+- **Interrupt** (⌘.);
+- the inspector button (⌃⌘I, see [The inspector](#the-inspector));
 - **…**: **Rename**, **Open in terminal** (or **Return to Octopod**), **Review changes (N)**, **Ports**, **Artifacts**, and the session's panels (see [Panels](#panels));
 - **End session**.
+
+The header never wraps. When the window is narrower, it leaves out the model and context first, then the project and branch, then the agent and permission mode, and last the words on **Interrupt** and **End session** (their icons stay; hover them for their names). Whatever it leaves out is listed at the top of the **…** menu.
 
 Switch sessions without the mouse:
 
@@ -77,13 +89,13 @@ The button at the left of the session's header hides or shows the sessions list.
 
 ## Interrupt
 
-**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". Escape also interrupts, as in the agent's own terminal: with nothing open to close and the keyboard in the composer or on the conversation, Escape interrupts a working agent. Escape first closes whatever is open (a list, the palette, a sheet, a question bar). On an approval card it only leaves the card.
+**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is in the session header. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". Escape also interrupts, as in the agent's own terminal: with nothing open to close and the keyboard in the composer or on the conversation, Escape interrupts a working agent. Escape first closes whatever is open (a list, the palette, a sheet, a question bar). On an approval card it only leaves the card.
 
-## Banners
+## Notices
 
-Above the conversation, banners say what you should know before you type. A banner never takes the keyboard from the composer and never moves the conversation.
+Above the conversation, notices say what you should know before you type. Each is one slim line: an icon, its title and the start of its message, its button, and **×**. Hover the line for the whole text, or click the text to show all of it. **×** puts the notice away until it changes (for example, another MCP server needs a sign-in); it comes back when you start Octopod again. A notice never takes the keyboard from the composer and never moves the conversation.
 
-| Banner | When | Button |
+| Notice | When | Button |
 |---|---|---|
 | **The Studio's disk is full** | The Studio paused the session because it can't save the session's record. Nothing is lost. Free some space on the Studio and the session continues by itself. | none |
 | **NAME needs you to sign in** | The agent's sign-in ended. Every session of that agent shows it. Once you sign in, they carry on without a restart. | **Sign in** |
@@ -94,7 +106,25 @@ Above the conversation, banners say what you should know before you type. A bann
 | **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, use **Trust this folder in Codex…** in New session (see [Codex and folders it doesn't trust](#codex-and-folders-it-doesnt-trust)), or open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
 | **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
-![Banners above the conversation](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/bannersAboveTheConversation.session-banners-light.png)
+## The inspector
+
+The inspector is a column on the right of the conversation. Show or hide it with the inspector button in the session header, with ⌃⌘I, or with **View › Show or Hide Inspector**. It slides open or shut in one smooth motion, and the conversation keeps your place, as with the sessions list. Octopod remembers whether you hid it. On a window under 1,440 points wide it opens over the conversation's right edge instead; there it stays until you hide it, open another session, or widen the window. Hiding the sessions list or pinning the sidebar never brings the column in or takes it out. Its **×** hides it too. The inspector never takes the keyboard: the composer or the conversation keeps it. With Reduce Motion on, it simply appears or goes.
+
+Its parts fold away with their headers:
+
+- **Agents:** each subagent and background task with its state; for an idle session with work in the background, that the agent continues when it ends, with **Stop** on each task. **Agents view (⌘⇧A)** opens the Agents view.
+- **Plan:** while the agent has a plan, how many steps are done and each step.
+- **Changes:** the branch and how many files changed, with **Review changes**.
+- **Artifacts:** the session's files, with **Preview** and **Download** (**Show in Finder** on the Studio). **All artifacts…** opens the Artifacts sheet.
+- **Ports:** the dev servers the session listens on, with **Open** and **Stop**.
+- **Context and usage:** how full the context is, the session's cost estimate (list price, not a bill), the agent's subscription meters, and the **Context** and **Usage and limits** panels.
+- **MCP servers:** each server's state, with **Sign in** on one that needs it, and the MCP servers panel.
+
+![The inspector beside the conversation](../../Tests/MCUITests/__Snapshots__/SessionInspectorTests/theSessionAtEachWidth-window.session-1700-light.png)
+
+![The inspector over a narrow session](../../Tests/MCUITests/__Snapshots__/SessionInspectorTests/theInspectorOverANarrowSession.inspector-overlay-light.png)
+
+![Notices above the conversation](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/bannersAboveTheConversation.session-banners-light.png)
 
 ## Open in terminal
 
@@ -136,11 +166,11 @@ Right-click one of your messages in the conversation:
 
 ## Background work
 
-When an idle session still runs something in the background, the Now card says so. **Show** lists each task, with **Stop** to end that task ("Stopped the background task."). The session stays.
+When an idle session still runs something in the background, its status says so ("idle · 1 background shell running"), and the inspector's **Agents** part lists each task, with **Stop** to end that task ("Stopped the background task."). The session stays.
 
 ## Agents
 
-The **Agents** view lists everything a session runs: the main agent, each subagent it started, and each background task (a shell or an agent). Open it with ⇧⌘A, with **Agents** in the command palette (⌘K), or from **Session › Agents…**. While a subagent or background task runs, a strip above the composer says so ("2 agents running · ⇧⌘A"); click it to open the view.
+The **Agents** view lists everything a session runs: the main agent, each subagent it started, and each background task (a shell or an agent). Open it with ⇧⌘A, with **Agents** in the command palette (⌘K), or from **Session › Agents…**. While a subagent or background task runs, the session header says so (**2 agents**); click it to open the view. The inspector's **Agents** part lists them too.
 
 Each row shows the title (the subagent's task, or the command), what it is (**Main agent**, **Subagent**, **Background shell**, **Background agent**), when it started, how long it ran, a subagent's steps, the tokens it used when the agent reports them ("6.0k tokens"), and its state: **Running**, **Waiting on 2 shells**, **Waiting for you**, **Idle**, **Done**, **Failed** or **Stopped**. Times are the Studio's: a background task started when the Studio first heard of it. A Claude subagent run in the background is one row, a **Background agent** with the subagent's steps. Codex calls that only wait for or message a subagent are not listed as subagents. The view lists the last 64 subagents and 64 background tasks of the session.
 

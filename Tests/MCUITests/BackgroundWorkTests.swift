@@ -65,8 +65,8 @@ struct BackgroundWorkTests {
         #expect(BackgroundWorkView.symbol(for: .agent) == "person.2")
         #expect(BackgroundWorkView.symbol(for: .unknown) == "gearshape")
         let row = F.row(tasks: [F.watch])
-        #expect(NowCard.title(now: NowFixtures.noPlan, session: row) == "Idle · 1 background shell running")
-        #expect(NowCard.title(now: NowFixtures.noPlan, session: F.row(tasks: nil)) == "Idle")
+        #expect(SessionActivityChip.text(now: NowFixtures.noPlan, session: row) == "idle · 1 background shell running")
+        #expect(SessionActivityChip.text(now: NowFixtures.noPlan, session: F.row(tasks: nil)) == "idle")
     }
 
     @Test func aBackgroundSessionIsNeverInNeedsYou() {
@@ -85,37 +85,11 @@ struct BackgroundWorkTests {
         #expect(calls == 1)
     }
 
-    @Test func theCardTogglesItsList() {
-        let card = NowCard(now: NowFixtures.noPlan, session: F.row(tasks: [F.watch]), canInterrupt: false, onInterrupt: {})
-        card.toggleBackground()
-    }
-
-    @Test func anActiveStepStaysTheTitle() {
-        #expect(NowCard.title(now: NowFixtures.midway, session: F.row(tasks: [F.watch])) == "Fix layout shifts on /pricing")
+    @Test func anActiveStepStaysTheStatus() {
+        #expect(SessionActivityChip.text(now: NowFixtures.midway, session: F.row(tasks: [F.watch])) == "idle · Fix layout shifts on /pricing")
     }
 
     // MARK: Snapshots
-
-    static let size = CGSize(width: 860, height: 150)
-    static let expandedSize = CGSize(width: 860, height: 230)
-
-    func card(_ row: SessionRowModel, expanded: Bool, width: CGFloat) -> some View {
-        NowCard(now: NowFixtures.noPlan, session: row, canInterrupt: row.canInterrupt, onInterrupt: {}, backgroundExpanded: expanded)
-            .frame(width: width - 2 * Metrics.lg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.canvas)
-    }
-
-    @Test func nowCardIdleWithAShell() {
-        let row = F.row(tasks: [F.watch])
-        assertAppearances(of: card(row, expanded: false, width: Self.size.width), size: Self.size, named: "oneShell")
-    }
-
-    @Test func nowCardExpandedLists() {
-        let row = F.row(tasks: [F.watch, F.dev, F.review])
-        assertAppearances(
-            of: card(row, expanded: true, width: Self.expandedSize.width), size: Self.expandedSize, named: "expanded")
-    }
 
     @Test func chips() {
         let view = HStack(spacing: Metrics.md) {

@@ -7,15 +7,16 @@ import SwiftUI
 /// work, the plan, the changes, the artifacts, the ports, the context and usage, and the MCP
 /// servers. Every part draws what the existing models hold, with the existing rows.
 ///
-/// Nothing here takes the keyboard (like the notices): the composer or the conversation keeps
-/// it whatever the inspector does, so hiding the inspector never leaves the keyboard nowhere.
+/// Opening or hiding it never moves the keyboard: its own headers, links and close button are
+/// not focusable (like the notices), and the reused rows' buttons take the keyboard only by
+/// Tab with Full Keyboard Access; hiding it makes it `Inert` from the first frame.
 /// Each part is its own view, so a change in one (a streamed piece for the agents, the clock)
 /// redraws only that part.
 struct SessionInspector: View {
     let model: AppModel
     let session: SessionRowModel
     let isLocal: Bool
-    /// Shown over the conversation: it has a close button.
+    /// Shown over the conversation (an opaque, floating layer).
     var isOverlay = false
 
     static let title = "Inspector"
@@ -35,8 +36,9 @@ struct SessionInspector: View {
         .frame(width: SessionInspectorLayout.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .flatLayer(
-            RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail,
-            floating: isOverlay)
+            RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
+            // Over the conversation it is opaque, so no text shows through it.
+            fill: isOverlay ? Palette.surface : Layers.rail, floating: isOverlay)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.title))
     }
@@ -165,5 +167,18 @@ struct InspectorLink: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
+    }
+}
+
+/// How the inspector's overlay comes and goes on a narrow session (the Supervisor page's
+/// overlays, LAY1): a short ease and a slide from the trailing edge; nothing under Reduce
+/// Motion. The column moves with `PanelMotion`.
+enum InspectorMotion {
+    static func overlay(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.2)
+    }
+
+    static func overlayTransition(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity)
     }
 }

@@ -146,8 +146,7 @@ struct UserBubble: View {
             .padding(.horizontal, BubbleText.horizontalPadding)
             .padding(.vertical, BubbleText.verticalPadding)
             .flatLayer(BubbleShape.user(), fill: Palette.accentSoft, stroke: Palette.accent.opacity(0.25))
-            .help(BubbleText.timestamp(at))
-            .modifier(CopyOnHover(text: text, alignment: .topLeading))
+            .modifier(CopyOnHover(text: text, alignment: .topLeading, sentAt: BubbleText.timestamp(at)))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: BubbleText.userLabel(text, author: author)))
@@ -168,8 +167,7 @@ struct AssistantBubble: View {
                 .padding(.horizontal, BubbleText.horizontalPadding)
                 .padding(.vertical, BubbleText.verticalPadding)
                 .flatLayer(BubbleShape.assistant())
-                .help(BubbleText.timestamp(at))
-                .modifier(CopyOnHover(text: text, alignment: .topTrailing))
+                .modifier(CopyOnHover(text: text, alignment: .topTrailing, sentAt: BubbleText.timestamp(at)))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: BubbleText.assistantLabel(text, agentName: agentName)))

@@ -9,6 +9,8 @@ struct InspectorAgentsSection: View {
     let model: AppModel
     let session: SessionRowModel
     let store: SessionInspectorStore
+    /// The background tasks' list is open (its Hide and Show).
+    @State private var showsTasks = true
 
     static let empty = "No subagents or background tasks."
 
@@ -24,8 +26,8 @@ struct InspectorAgentsSection: View {
             }
             if session.showsBackground {
                 BackgroundWorkView(
-                    tasks: session.backgroundTasks, agent: session.agent, isExpanded: true, onToggle: {},
-                    onStop: stopTask)
+                    tasks: session.backgroundTasks, agent: session.agent, isExpanded: showsTasks,
+                    onToggle: toggleTasks, onStop: stopTask)
             }
             InspectorLink(title: "Agents view (⌘⇧A)", symbol: "person.2", action: openAgents)
         }
@@ -45,6 +47,10 @@ struct InspectorAgentsSection: View {
         if model.agentsView.open == nil {
             model.toggleAgents()
         }
+    }
+
+    func toggleTasks() {
+        showsTasks.toggle()
     }
 
     func stopTask(_ taskId: String) {
@@ -151,7 +157,8 @@ struct InspectorArtifactsSection: View {
 }
 
 /// The inspector's Ports part: the dev servers the session listens on, with Open and Stop
-/// (`PortRow`). They are watched while the part is on screen.
+/// (`PortRow`). They are watched while the part is on screen. A failed forward's problem
+/// shows in the Ports popover (the "…" menu), not here.
 struct InspectorPortsSection: View {
     let ports: PortsModel
     let sessionId: String
@@ -167,9 +174,6 @@ struct InspectorPortsSection: View {
             }
             ForEach(list) { port in
                 PortRow(ports: ports, port: port, status: ports.status(of: port))
-            }
-            if let problem = ports.problem {
-                InspectorNote(text: problem)
             }
         }
         .onAppear(perform: watch)

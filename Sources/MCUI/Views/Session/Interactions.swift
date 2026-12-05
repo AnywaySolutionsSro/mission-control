@@ -115,6 +115,9 @@ struct ToolCapsuleStyle: ButtonStyle {
 /// Copies a message's text; shown on a bubble's corner while the pointer is over it.
 struct CopyButton: View {
     let text: String
+    /// When the message was sent ("5 Dec 2026 at 11:21"): its tooltip, here on the button
+    /// rather than over the whole message, so it never floats over the message's content.
+    var sentAt: String?
     var pasteboard: NSPasteboard = .general
 
     var body: some View {
@@ -126,12 +129,17 @@ struct CopyButton: View {
         .buttonStyle(IconButtonStyle(isOn: false))
         .background(Palette.surface, in: Circle())
         .overlay(Circle().strokeBorder(Palette.stroke, lineWidth: 1))
-        .help("Copy")
+        .help(Self.help(sentAt: sentAt))
         .accessibilityLabel(Text(verbatim: "Copy message"))
     }
 
     func copy() {
         Self.copy(text, to: pasteboard)
+    }
+
+    /// "Copy · sent 5 Dec 2026 at 11:21", or "Copy".
+    static func help(sentAt: String?) -> String {
+        sentAt.map { "Copy · sent " + $0 } ?? "Copy"
     }
 
     static func copy(_ text: String, to pasteboard: NSPasteboard) {
@@ -144,11 +152,13 @@ struct CopyButton: View {
 struct CopyOnHover: ViewModifier {
     let text: String
     let alignment: Alignment
+    /// When the message was sent, for the button's tooltip.
+    var sentAt: String?
 
     func body(content: Content) -> some View {
         HoverReader { isHovered in
             content.overlay(alignment: alignment) {
-                CopyButton(text: text)
+                CopyButton(text: text, sentAt: sentAt)
                     .offset(x: alignment == .topLeading ? -Metrics.sm : Metrics.sm, y: -Metrics.sm)
                     .opacity(isHovered ? 1 : 0)
                     .allowsHitTesting(isHovered)

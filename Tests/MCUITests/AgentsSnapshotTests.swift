@@ -83,11 +83,6 @@ struct AgentsSnapshotTests {
         assertAppearances(of: view(model), size: CGSize(width: 720, height: 220), named: "agents-empty")
     }
 
-    @Test func agentsStrip() {
-        let strip = Canvas(alignment: .topLeading) { AgentsStrip(count: 2, onOpen: {}).frame(width: 600) }
-        assertAppearances(of: strip, size: CGSize(width: 640, height: 80), named: "agents-strip")
-    }
-
     @Test func theViewSaysWhatEachRowIs() {
         let model = opened()
         let rows = model.agentRows(for: F.claudeId)
@@ -122,13 +117,13 @@ struct AgentsSnapshotTests {
         #expect(answers == ["stop", "keep"])
     }
 
-    /// The session with the strip above the composer, then with the view open over it.
+    /// The session with its "1 agent" chip in the header and the task in the inspector, then
+    /// with the view open over it.
     @Test func sessionWithTheStripAndTheView() {
         let model = F.model(sessions: [F.session(tasks: [F.shell])], sent: sent)
         let window = RootView(model: model, terminalHost: SessionViewSnapshotTests.studio)
         assertAppearances(of: window, size: SnapshotSize.window, named: "session-agents-strip")
-        let session = SessionView(model: model, session: SessionRowModel(F.session(tasks: [F.shell])), host: nil)
-        session.openAgents()
+        model.toggleAgents()
         #expect(model.agentsView.open?.sessionId == F.claudeId)
         assertAppearances(of: window, size: SnapshotSize.window, named: "session-agents-open")
     }

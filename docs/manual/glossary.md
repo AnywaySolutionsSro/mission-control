@@ -36,7 +36,7 @@
 
 **Needs you.** The list of approvals, questions and attention cards, on Home and in the Inbox.
 
-**Now card.** The card at the top of a conversation: the plan, or the session's status.
+**Inspector.** The column on the right of a conversation (⌃⌘I): agents, plan, changes, artifacts, ports, context and usage, MCP servers.
 
 **ntfy.** The push service Octopod uses to reach your phone.
 
@@ -44,7 +44,7 @@
 
 **Pinned host key.** The Studio's ssh host key, which the laptop trusts after you confirm its fingerprint with **It Matches**.
 
-**Plan.** The agent's list of steps, shown on the Now card.
+**Plan.** The agent's list of steps, shown in the inspector; the current step is in the session header.
 
 **Project.** A folder on the Studio that sessions work in.
 

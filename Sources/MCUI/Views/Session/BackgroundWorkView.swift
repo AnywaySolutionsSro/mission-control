@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// Under the Now card's title of an idle session with work running in the background:
+/// In the inspector's Agents part, for an idle session with work running in the background:
 /// that the agent continues by itself when it ends, and on request what runs (the command
 /// or the agent's description, as the terminal's "1 shell still running" would list it).
 struct BackgroundWorkView: View {
@@ -119,22 +119,5 @@ struct BackgroundStopButton: View {
 
     func stop() {
         onStop(task.id)
-    }
-}
-
-/// The Now card's indicator while the session idles on background work: the idle disc
-/// with a quietly cycling ellipsis (still under Reduce Motion).
-struct BackgroundMedallion: View {
-    let diameter: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Image(systemName: "ellipsis")
-            .font(.system(size: 16, weight: .semibold))
-            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-            .foregroundStyle(ChipTone.neutral.foreground)
-            .frame(width: diameter, height: diameter)
-            .background(ChipTone.neutral.background, in: Circle())
-            .accessibilityHidden(true)
     }
 }

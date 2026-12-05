@@ -101,7 +101,6 @@ struct HandoffSnapshotTests {
         model.handToTerminal()
         view.returnFromTerminal()
         model.handToTerminal(.structured)
-        view.stopTask("missing")
         let body = ConversationBody(model: model, session: try #require(model.selectedSession), store: model.selectedTimeline)
         body.rewindFiles("u-1")
         body.fork("u-1")

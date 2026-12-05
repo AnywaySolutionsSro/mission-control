@@ -31,6 +31,31 @@ struct JumpToLatestPill: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: TailFollowLogic.pillAccessibilityLabel(unseen: unseenCount)))
-        .padding(.bottom, Metrics.md)
+    }
+}
+
+/// The pill docked on the conversation's bottom edge, just above the composer (SES1): it
+/// sits on a band of the window's canvas that fades in above it, so it never draws over a
+/// line of text; the lines under the band are hidden until the user scrolls on. An overlay,
+/// so showing it never lays the conversation out again.
+struct JumpToLatestDock: View {
+    let pill: JumpToLatestPill
+
+    /// The fade above the band.
+    static let fade: CGFloat = Metrics.md
+
+    var body: some View {
+        pill
+            .padding(.top, Self.fade)
+            .padding(.bottom, Metrics.xs)
+            .frame(maxWidth: .infinity)
+            .background {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [Palette.canvas.opacity(0), Palette.canvas], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.fade)
+                    Palette.canvas
+                }
+                .allowsHitTesting(false)
+            }
     }
 }

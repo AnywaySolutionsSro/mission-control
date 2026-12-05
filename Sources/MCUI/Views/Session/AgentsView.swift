@@ -250,33 +250,3 @@ struct StopAllBar: View {
         .padding(.vertical, Metrics.sm)
     }
 }
-
-/// Above the composer while anything runs besides the main agent: "2 agents running · ⌘⇧A".
-/// A click opens the Agents view.
-struct AgentsStrip: View {
-    let count: Int
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: Metrics.sm) {
-                Image(systemName: "person.2").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
-                Text(verbatim: Self.text(count))
-                    .font(Typography.small.weight(.semibold))
-            }
-            .foregroundStyle(Palette.textSecondary)
-            .padding(.horizontal, Metrics.md)
-            .padding(.vertical, Metrics.xs)
-            .background(Palette.neutralSoft, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help("Show this session's subagents and background tasks")
-    }
-
-    static func text(_ count: Int) -> String {
-        let noun = count == 1 ? "1 agent running" : "\(count) agents running"
-        return [noun, ShortcutCatalog.hint(for: .openAgents)].compactMap { $0 }.joined(separator: " · ")
-    }
-}

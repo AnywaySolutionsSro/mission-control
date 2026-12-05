@@ -1,9 +1,16 @@
 import MCProtocol
 import SwiftUI
 
-/// The open session: its header, then either the conversation (banners, the Now card, the
-/// conversation list, this session's approvals, the composer) or, while the conversation is
-/// handed to a terminal (`SessionInfo.drive`), that terminal and the bar that returns it.
+/// The open session: its one-line header, then either the conversation (notices, the
+/// conversation list, this session's approvals, the composer) with the inspector beside it
+/// or over its trailing edge (SES1), or, while the conversation is handed to a terminal
+/// (`SessionInfo.drive`), that terminal and the bar that returns it.
+///
+/// The session's width decides the header's fit, and the window's whether the inspector can
+/// be a column (`SessionWidthClass`): read from the widths alone and written to the model only
+/// when a threshold is crossed, so a gliding panel changes nothing on most frames. The inspector's
+/// column moves like the sessions list (FEEL1's `PanelMotion`): its width animates and the
+/// conversation holds its text width until the move settles.
 ///
 /// The composer has the keyboard when a session opens (`FocusCoordinator`); ⌘L moves it to
 /// the conversation and back (`j`/`k` turns there). The terminal takes the keyboard while
@@ -17,6 +24,18 @@ struct SessionView: View {
     let host: HostAddress?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.renderProbe) private var probe
+    /// The inspector's column as drawn: open or closed, and moving.
+    @State private var inspectorColumn: PanelMotion
+    /// Whether the session was wide when the column last moved; a change is a resize.
+    @State private var laidOutWide: Bool?
+
+    init(model: AppModel, session: SessionRowModel, host: HostAddress?) {
+        self.model = model
+        self.session = session
+        self.host = host
+        _inspectorColumn = State(initialValue: PanelMotion(isOpen: model.sessionInspector.placement == .column))
+        _laidOutWide = State(initialValue: model.sessionInspector.widthClass?.isWide)
+    }
 
     /// The conversation's reading column, as in the mockup.
     static let columnWidth = ConversationList.maxContentWidth
@@ -33,10 +52,15 @@ struct SessionView: View {
 
     var body: some View {
         let _ = probe?.note(.sessionView)
-        VStack(spacing: Self.spacing) {
-            SessionHeader(model: model, session: session, isEnded: isEnded, isLocal: host == nil)
-                .column()
-                .region(.header)
+        VStack(spacing: Metrics.md) {
+            SessionHeader(
+                model: model, session: session, isEnded: isEnded, isLocal: host == nil,
+                fit: model.sessionInspector.widthClass?.fit ?? .full
+            )
+            // The header takes the width offered whatever its line needs, so the width read
+            // below is the session's own and never one a too-full line pushed out.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .region(.header)
             // The bar and the composer swap in the same update as the drive.
             if !isEnded, model.isInTerminal(session.id) {
                 terminal.column()
@@ -44,13 +68,78 @@ struct SessionView: View {
                     agent: session.agent, isReturning: model.isHandingOff(session.id), onReturn: returnFromTerminal)
                     .column()
             } else {
-                conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
+                HStack(alignment: .top, spacing: 0) {
+                    conversation
+                        .attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
+                        .fillsProposal()
+                        .modifier(AddsWidthChange(inner: inspectorColumn.widthChange(narrowingBy: SessionInspectorLayout.columnTravel)))
+                    inspectorSlot
+                }
+                .overlay(alignment: .topTrailing) { inspectorOverlay }
             }
         }
+        .onGeometryChange(for: SessionWidthClass.self, of: Self.widthClass, action: resized)
+        .onChange(of: isColumnOpen, inspectorChanged)
+        .animation(InspectorMotion.overlay(reduceMotion: reduceMotion), value: isOverlaid)
         .overlay(alignment: .top) { commandTransients }
         .sheet(isPresented: isPanelShown, content: panelSheet)
         // Each session has its own view: it cross-fades with the next one, inert as it goes.
         .crossFadesAsSession()
+    }
+
+    // MARK: Inspector
+
+    /// The inspector is a column now (the model's answer; the drawn one follows it).
+    private var isColumnOpen: Bool {
+        !isEnded && model.sessionInspector.placement == .column
+    }
+
+    private var isOverlaid: Bool {
+        !isEnded && model.sessionInspector.placement == .overlay
+    }
+
+    /// The session's width, and the window's: the session's trailing edge is the page's, an
+    /// inset from the window's edge.
+    nonisolated static func widthClass(_ proxy: GeometryProxy) -> SessionWidthClass {
+        SessionWidthClass(width: proxy.size.width, windowWidth: proxy.frame(in: .global).maxX + Metrics.contentInset)
+    }
+
+    func resized(to widthClass: SessionWidthClass) {
+        model.sessionResized(to: widthClass)
+    }
+
+    /// The column glides open or shut when it is toggled. When the session crosses the
+    /// column's width (a resize) or is first laid out, it snaps, as under Reduce Motion.
+    func inspectorChanged() {
+        let isWide = model.sessionInspector.widthClass?.isWide
+        let crossed = isWide != laidOutWide
+        laidOutWide = isWide
+        PanelMotion.move(
+            $inspectorColumn, to: isColumnOpen,
+            animation: crossed ? nil : PanelMotion.animation(reduceMotion: reduceMotion))
+    }
+
+    /// The inspector at its full width always, at the leading edge of a column whose width
+    /// moves: clipped to its column, inert from the first frame of its closing, and gone once
+    /// closed (like the sessions list).
+    @ViewBuilder private var inspectorSlot: some View {
+        let open = inspectorColumn.isOpen
+        if !isEnded, SessionsBoard.isListBuilt(inspectorColumn) {
+            SessionInspector(model: model, session: session, isLocal: host == nil)
+                .padding(.leading, SessionInspectorLayout.gap)
+                .frame(width: open ? SessionInspectorLayout.columnTravel : 0, alignment: .leading)
+                .clipped()
+                .opacity(open ? 1 : 0)
+                .modifier(Inert(isInert: !SessionsBoard.listTakesInput(inspectorColumn)))
+        }
+    }
+
+    /// On a narrow session: the inspector over the conversation's trailing edge.
+    @ViewBuilder private var inspectorOverlay: some View {
+        if isOverlaid {
+            SessionInspector(model: model, session: session, isLocal: host == nil, isOverlay: true)
+                .transition(InspectorMotion.overlayTransition(reduceMotion: reduceMotion))
+        }
     }
 
     // MARK: Commands
@@ -162,36 +251,23 @@ struct SessionView: View {
     private var conversation: some View {
         // This session's own timeline, never whatever happens to be selected.
         let store = model.timelines[session.id]
-        let banners = isEnded ? [] : model.banners(for: session.id)
+        let banners = isEnded ? [] : model.notices(for: session.id)
         return VStack(spacing: Self.spacing) {
-            // An ended session has no banners and no "now" (its last status would mislead);
-            // the header says Ended. The banners are always there, empty or not, so each one
-            // arrives and leaves with its own motion, once.
+            // An ended session has no notices (its last state would mislead); the header says
+            // Ended. The notices are always there, empty or not, so each one arrives and
+            // leaves with its own motion, once.
             if !isEnded {
-                VStack(spacing: 0) {
-                    // The clock ticks every second: only the banners read it.
-                    ObservationScope {
-                        SessionBanners(
-                            banners: banners, agent: session.agent, now: model.now,
-                            actions: SessionBannerActions(
-                                openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
-                                resume: resumeCrashed),
-                            trailingGap: Self.spacing)
-                    }
-                    .column()
-                    .region(.banners)
-                    NowCard(
-                        now: store?.now ?? NowModel(plan: nil),
-                        session: session,
-                        modelName: session.modelName,
-                        contextUsed: session.contextUsed,
-                        canInterrupt: session.canInterrupt,
-                        onInterrupt: model.interruptSelected,
-                        onStopTask: stopTask
-                    )
-                    .column()
-                    .region(.banners)
+                // The clock ticks every second: only the notices read it.
+                ObservationScope {
+                    SessionBanners(
+                        banners: banners, agent: session.agent, now: model.now,
+                        actions: SessionBannerActions(
+                            openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
+                            resume: resumeCrashed),
+                        trailingGap: 0, onDismiss: dismissNotice)
                 }
+                .column()
+                .region(.banners)
             }
             // Sized by the column, never measured for it (`FillLayout`).
             ConversationBody(model: model, session: session, store: store)
@@ -230,14 +306,6 @@ struct SessionView: View {
                     .accessibilityLabel(Text(verbatim: Self.commandOutputLabel))
                     .region(.approval)
             }
-            // The count reads the conversation's rows, which change with every streamed piece:
-            // only the strip reads it, so the session view is not drawn again for them.
-            ObservationScope {
-                if !isEnded, model.runningAgents(in: session.id) > 0 {
-                    AgentsStrip(count: model.runningAgents(in: session.id), onOpen: openAgents)
-                        .column()
-                }
-            }
             // Typed while the Studio was out of reach (R26): they go, in order, once it is back.
             if !isEnded, !model.held(for: session.id).isEmpty {
                 HeldSendsView(sends: model.held(for: session.id), onCancel: cancelHeld)
@@ -249,8 +317,8 @@ struct SessionView: View {
         }
     }
 
-    func openAgents() {
-        model.toggleAgents()
+    func dismissNotice(_ notice: SessionBanner) {
+        model.dismissNotice(notice, sessionId: session.id)
     }
 
     @ViewBuilder private var composer: some View {
@@ -374,9 +442,6 @@ struct SessionView: View {
         model.resumeEnded(session)
     }
 
-    func stopTask(_ taskId: String) {
-        model.stopBackgroundTask(taskId, sessionId: session.id)
-    }
 
     // MARK: Terminal
 

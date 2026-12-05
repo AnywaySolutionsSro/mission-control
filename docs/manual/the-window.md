@@ -62,6 +62,8 @@ Move through the cards with `j` and `k` (or the arrow keys). Press Return or `o`
 
 The Sessions area lists the running sessions beside the open one. Pick a session to watch it live, send it text or interrupt it. See [Sessions](sessions.md).
 
+The page's title, its count, search and **New session** sit on one slim line. Under it, the open session has a one-line header, its notices, the conversation and the composer, and on the right the inspector (⌃⌘I): the session's agents, plan, changes, artifacts, ports, context and usage, and MCP servers. On a narrow window the inspector opens over the conversation instead. See [The inspector](sessions.md#the-inspector).
+
 ## Decided for you
 
 This area shows the recent decisions that were made without you: the request, the outcome, who decided it and when. The decider reads **rule · NAME** when a rule allowed or denied the request without asking, and **host** when a request expired unanswered. What you decide yourself, in the app or from the phone, is not listed here.

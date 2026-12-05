@@ -20,12 +20,20 @@ struct SessionHeader: View {
 
     /// Between the line's parts.
     static let spacing: CGFloat = Metrics.sm
+    /// The name gives way first, but never below this (`tightNameMinWidth` on a tight line):
+    /// the fits' thresholds leave it that room.
+    static let nameMinWidth: CGFloat = 120
+    static let tightNameMinWidth: CGFloat = 30
+    /// Between the parts of a tight line.
+    static let tightSpacing: CGFloat = Metrics.xs + 2
 
     var body: some View {
         let _ = probe?.note(.sessionHeader)
-        HStack(alignment: .center, spacing: Self.spacing) {
+        HStack(alignment: .center, spacing: fit.labelsButtons ? Self.spacing : Self.tightSpacing) {
             SessionListToggle(isListShown: model.isSessionListShown, onToggle: model.toggleSessionList)
-            name.layoutPriority(-1)
+            name
+                .frame(minWidth: fit.labelsButtons ? Self.nameMinWidth : Self.tightNameMinWidth, alignment: .leading)
+                .layoutPriority(-1)
             if isEnded {
                 EndedChip()
                 Text(verbatim: Self.subtitle(for: session))
@@ -60,7 +68,9 @@ struct SessionHeader: View {
     }
 
     @ViewBuilder private var facts: some View {
-        SessionActivityChip(store: model.timelines[session.id], session: session)
+        SessionActivityChip(
+            store: model.timelines[session.id], session: session,
+            maxWidth: SessionActivityChip.maxWidth(for: fit))
         if fit.showsChips {
             AgentBadge(agent: session.agent).fixedSize()
             PermissionBadge(mode: model.chipMode(for: session))
@@ -207,8 +217,21 @@ struct HeaderButton: View {
 struct SessionActivityChip: View {
     let store: TimelineStore?
     let session: SessionRowModel
+    /// The chip truncates its text to this width.
+    var maxWidth: CGFloat = Self.maxWidth
 
-    static let maxWidth: CGFloat = 260
+    static let maxWidth: CGFloat = 220
+
+    /// The chip's widest at `fit`: narrower as the line has less room.
+    static func maxWidth(for fit: SessionHeaderFit) -> CGFloat {
+        switch fit {
+        case .full: maxWidth
+        case .project: 180
+        case .chips: 160
+        case .minimal: 140
+        case .tight: 90
+        }
+    }
 
     var body: some View {
         let text = Self.text(now: store?.now ?? NowModel(plan: nil), session: session)
@@ -216,7 +239,9 @@ struct SessionActivityChip: View {
         Chip(text: text, tone: style.tone, symbol: style.symbol)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            // Its text's width up to `maxWidth` (truncated beyond), never wider.
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
             .help(text)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: "Status: " + text))
@@ -250,8 +275,14 @@ struct RunningAgentsChip: View {
                     .fixedSize()
             }
             .buttonStyle(.plain)
-            .help(AgentsStrip.text(count))
+            .help(Self.help(count))
         }
+    }
+
+    /// "2 agents running · ⇧⌘A".
+    static func help(_ count: Int) -> String {
+        let noun = count == 1 ? "1 agent running" : "\(count) agents running"
+        return [noun, ShortcutCatalog.hint(for: .openAgents)].compactMap { $0 }.joined(separator: " · ")
     }
 
     func open() {

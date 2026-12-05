@@ -638,7 +638,7 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   the selected card. `InlineApprovals` draws `ApprovalHint`
   ("⌘↩ to review", `Views/Session/ApprovalHint.swift`) above a front card that waits, and the
   focus ring (`focusRing`) on one that has the keyboard; `InlineApprovalCard` draws key hints
-  only then. `SessionRegion` sets VoiceOver's order: header, banners, conversation, approval,
+  only then. `SessionRegion` sets VoiceOver's order: header, notices, conversation, approval,
   composer.
 - **Tests:** `Tests/MCUITests/Feel/` (`FocusCoordinatorTests`, `KeyRouterTests`,
   `ShortcutCatalogTests`, `ApprovalFocusTests`, `ComposerKeyTests`, `FocusFixTests`),
@@ -816,17 +816,18 @@ environment as `\.renderProbe`; the app has none) counts the `body` evaluations 
   own `body`, so what it reads invalidates it alone, never the `Sidebar` that built it.
   Home's connection tile (`ConnectionView` in `Views/Home/HomeSections.swift`) reads it too.
 - **The clock invalidates only what shows time.** `AppModel.tick` moves `now` every second.
-  `SessionView` reads it only inside the `ObservationScope` around `SessionBanners`.
+  `SessionView` reads it only inside the `ObservationScope` around `SessionBanners`; the
+  inspector's Agents and Usage parts read it in their own views.
 - **Streamed rows invalidate only the list.** `AppModel.runningAgents(in:)` reads the
-  conversation's rows (`TimelineStore.runningAgentCalls`). `SessionView` reads it only
-  inside the `ObservationScope` around the Agents strip, so a streamed piece draws the
-  conversation (once per frame, `FrameCoalescer`) and never the session view around it.
-- **The header refreshes Git once.** `SessionHeader` fits the project, the Git chip and the
-  task with `ViewThatFits`, which builds its choices again as it measures them. The choices
-  hold `SessionGitChipFace`, which runs nothing; the line itself keeps the facts fresh
-  (`GitRefresh`). Before, each choice held its own refresh, and a layout that picked
-  another choice asked the Studio for Git facts again, whose answer laid the window out
-  again.
+  conversation's rows (`TimelineStore.runningAgentCalls`). Only `RunningAgentsChip` (the
+  header's "N agents") and `InspectorAgentsSection` read it, each in its own body, so a
+  streamed piece draws the conversation (once per frame, `FrameCoalescer`) and those two,
+  never the session view around them.
+- **The header measures nothing to fit (SES1).** `SessionHeader` used `ViewThatFits`, which
+  built its choices again for every width (about 100 `GitChip` bodies per pass during a
+  panel's glide, LOOP1). Its fit is now `SessionHeaderFit`, decided from the session's
+  width alone (see [The session header and inspector](#the-session-header-and-inspector-ses1)).
+  `GitRefresh` sits on the header's line once.
 - **The offline cache records in place.** `OfflineCacheKeeper.record` calls
   `TimelineRecorder.apply(_:at:)`, which updates the one timeline in place and merges by id
   in linear time. Before, every streamed piece copied every kept timeline and searched the
@@ -1151,6 +1152,10 @@ The rules are `TailFollower`'s (`Sources/MCUI/Model/Timeline/TailFollower.swift`
 - A reset of the timeline (`AppModel.commitTimeline`, a resync after a reconnect) re-arms
   the follower only when it was following; a reader keeps their place and their unseen count.
 
+`JumpToLatestDock` (same file) docks the pill on the conversation's bottom edge, just above
+the composer (SES1): an overlay on a band of `Palette.canvas` that fades in above it, so the
+pill never draws over text and showing it never lays the conversation out again.
+
 `JumpToLatestPill` (`Sources/MCUI/Views/Session/JumpToLatestPill.swift`) shows
 "↓ Jump to latest", with "· N new" when items arrived unseen, while the follower
 `showsJumpToLatest`. A click scrolls to the newest row and calls `onJumpToLatest`. While the
@@ -1356,9 +1361,93 @@ its target moves, so a second change redirects the first instead of restarting i
 | `untrustedFolder` | `SessionInfo.restriction == .untrustedFolder` |
 | `mcpNeedsAuth(names)` | catalog MCP servers in `needsAuth`, at most 8 names, through `PanelServer.rows` |
 
-`AppModel.banners(for:)` feeds them to `SessionBanners`, above the Now card. Their buttons
-are `focusable(false)`, so a banner never takes the keyboard. A banner is a row above the
-list; the list's scroll position and follow state do not change.
+`AppModel.notices(for:)` (`Model/Session/AppModel+SessionInspector.swift`) feeds them to
+`SessionBanners`, less those put away. `SessionBannerRow` is one line: icon, title and
+message (`SessionBannerRow.styled`, one line until its text is clicked, then all of it), the
+button and ×. The whole text is the line's `.help` and its accessibility label.
+`AppModel.dismissNotice(_:sessionId:)` keeps the dismissed `SessionBanner` value in
+`SessionInspectorStore.dismissedNotices` (per session, one per kind, for the run of the app):
+a banner whose value changes (another server, another reset time) shows again. Only a banner
+that shows can be dismissed. Every button is `focusable(false)`, so a notice never takes the
+keyboard. A notice is a row above the list; the list's scroll position and follow state do
+not change.
+
+## The session header and inspector (SES1)
+
+**Widths.** `SessionInspectorLayout` and `SessionHeaderFit`
+(`Sources/MCUI/Model/Session/SessionInspectorLayout.swift`) hold every number. `SessionView`
+reads its frame with `onGeometryChange(for: SessionWidthClass.self)` (`SessionView.widthClass`):
+the header's fit from the session's own width, and whether the inspector can be a column from
+the window's width (the session's global `maxX` plus `Metrics.contentInset`), at least
+`columnMinWindowWidth`, 1,440 pt. The window's width and not the session's: the list's and the
+sidebar's glides move only the session's leading edge, so neither brings the column in or takes
+it out mid-glide. The class changes only when a threshold is crossed, so a gliding panel calls
+`AppModel.sessionResized(to:)` only then. It is kept in `SessionInspectorStore.widthClass`, so
+the next session's view starts from it. The header sits in `.frame(minWidth: 0, maxWidth:
+.infinity)`: a line too full for the width (the first frame, before the fit is known) can't
+push the session wider, so the width read is always the one offered.
+
+**The header.** `SessionHeader` is one `HStack`: list toggle, name (`SessionNameSwitcher`,
+at least `nameMinWidth`, 120 pt, 30 when tight; it gives way first),
+`SessionActivityChip` (the status in `StatusChip`'s colours, with `NowModel.activeTitle` or
+the background work; it reads the timeline's `now` itself), `AgentBadge`, `PermissionBadge`
+(`AppModel.chipMode(for:)`), `RunningAgentsChip`, project, `SessionGitChipFace`, the model and
+context, `RestartAction`, Interrupt and End session (`HeaderButton`, icon only when tight,
+the title kept as help and accessibility label), `InspectorToggle` and `SessionMoreButton`.
+`SessionHeaderFit` steps down from `full` (from 1,310 pt) to `project` (1,080), `chips` (740),
+`minimal` (650) and `tight` (needs 356, the narrowest session: a 960 pt window with the sidebar
+pinned and the list shown): each step leaves out the model and context, then project and
+branch, then agent and mode, then the buttons' words; the status chip narrows with each step
+(`SessionActivityChip.maxWidth(for:)`, 220 to 90 pt), and a tight line has 6 pt gaps and a
+30 pt floor for the name. `SessionHeader.folded` lists what was
+left out; `SessionMoreMenu` shows it at its top. `SessionInspectorTests.eachFitsLineFitsItsNarrowestWidth`
+checks that each fit's smallest layout is no wider than its threshold, with a long plan step
+and the Git chip. The Now card is gone: its status is the activity chip, its plan the
+inspector's Plan part, its Interrupt the header's, its background work the Agents part.
+
+**The page row.** `AreaHeader(isCompact: true)` (`Views/Components.swift`) puts the Sessions
+title, the count, search and New session on one line; `SessionsBoard` pads it 16 pt
+vertically.
+
+**The inspector.** `SessionInspector` (`Views/Session/Inspector/`) is 300 pt wide. Its parts
+are `InspectorSection` cases, each an `InspectorSectionView` that folds
+(`SessionInspectorStore.collapsed`, for the run of the app), each its own view reading only
+its own models:
+
+| Part | Reads | Reuses |
+|---|---|---|
+| Agents | `agentRows(for:)` less the main agent, `SessionRowModel.backgroundTasks` | `AgentRowView`, `BackgroundWorkView` (Stop: `stopBackgroundTask`) |
+| Plan | `TimelineStore.now` (only with steps) | `NowStepChip` |
+| Changes | `changeCounts`, `git.info` | `SessionGitChipFace`, `openReview` |
+| Artifacts | `artifacts.listings` (listed on first show), the first 8 | `ArtifactChip`, `ArtifactsPanel` sheet |
+| Ports | `ports.ports(for:)`, watched while shown (counted watches) | `PortRow` |
+| Context and usage | `contextUsed`, `dashboardData.sessionUsage[id].costUSD`, `dashboard.usage` for the agent | `MeterBar`, the Context and Usage panels |
+| MCP servers | `catalog(for:).mcp` through `PanelServer.rows` (only with servers) | `McpServerRow`, `signInMcp`, the MCP panel |
+
+`SessionInspectorLayout.placement(isWide:state:)` places it: on a wide session a column unless
+the user hid it (`SessionInspectorState.isShown`, saved as
+`AppPreferences.sessionInspectorShown`, shown by default, wired in `AppShell`); on a narrow one
+an overlay while `isOverlaid`. `AppModel.toggleInspector()` (the header button, the
+inspector's ×, `KeyIntent.toggleInspector`, ⌃⌘I from the catalog's `anywhere` rows, View ›
+Show or Hide Inspector) flips the one that applies. It runs before the text-editing guard in
+`perform`, so it works from the composer. Crossing the 1,440 pt window width and switching session
+(`SessionsBoard.switched`) drop the overlay.
+
+**Motion.** The column moves like the sessions list (FEEL1): `SessionView` keeps a
+`PanelMotion` for it, the slot's width animates with `PanelMotion.animation` and the inspector
+is clipped at its full width, `Inert` from the first frame of its closing, and out of the tree
+once closed. The conversation gets `conversationWidthChange` narrowed by `columnTravel` (316
+pt), combined with any outer panel's by `AddsWidthChange` (`Views/PanelMotion.swift`), which
+reads the outer change itself so the session view is not drawn again on each step of the
+list's or sidebar's move. `ConversationList` holds its text width until the move settles. A change caused by a resize across the threshold, or the first layout, snaps.
+The conversation sits in `FillLayout` (LOOP1), so the column's moving width never asks it for
+its sizes. The overlay comes and goes with `InspectorMotion` (0.2 s, from the trailing edge,
+opaque `Palette.surface`). Reduce Motion: no animation for either. Inspector section headers,
+links and close buttons are `focusable(false)`, and opening or hiding it never moves the
+keyboard; the composer keeps it. `Tests/MCUITests/Feel/InspectorMotionTests.swift` checks the
+glide in a 1,500 pt window: in-between frames, one way, the leading edge and the composer's top
+still, one content height and scroll place on every moving frame, the same views afterwards,
+an instant switch under Reduce Motion, and the list's glide beside an open column.
 
 ### Lingering sessions
 
@@ -1536,7 +1625,7 @@ on the command backdrop. Nothing here asks the host anything until a row is open
 - **Stop** (`x`; `stopAgent`): a background task goes through `stopBackgroundTask`, which
   sends `runCommand(.stopTask(id:), requestId:)` (the driver's `stop_task` for Claude,
   `thread/backgroundTerminals/terminate` for Codex; no presence, as for ⌘.). It sends
-  nothing while a stop of that task is awaited (the Now card's Stop pressed twice), nor for
+  nothing while a stop of that task is awaited (the inspector's Stop pressed twice), nor for
   a session in a terminal. A subagent run in the background is its task row, stopped the
   same way ("Stop"). Any other subagent, and the main agent, is stopped with
   `interrupt(sessionId:)`, labelled "Interrupt turn": a foreground Claude subagent has no
@@ -1579,8 +1668,9 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   another session, area or project closes it (`closeCommandTransients`). Moves are taken but
   do nothing while "Stop all?" asks, so they never reach the conversation behind. ⌘K
   replaces the view; the palette then returns focus where the view took it from.
-- **Strip.** `AgentsStrip` sits above the composer while `runningAgents(in:)` (running
-  subagent calls, counted without building rows, plus live tasks) is above 0.
+- **Header chip.** `RunningAgentsChip` ("N agents") shows in the session header while
+  `runningAgents(in:)` (running subagent calls, counted without building rows, plus live
+  tasks) is above 0; its help is `AgentsStrip.text`. The inspector's Agents part lists the rows.
 - **Older hosts.** Without `startedAt`, `toolUseId` and `tokens`, the view is as before:
   a task's start is when this client first saw it listed, a Claude agent run in the
   background can appear twice (its launching call, done once launched, and its task), no
