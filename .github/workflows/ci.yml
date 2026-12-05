@@ -91,6 +91,8 @@ jobs:
       - name: swift test (no coverage)
         env:
           MC_SNAPSHOT_OUT: ${{ runner.temp }}/snapshots
+          # A slower macOS VM: motion tests skip their frame-exact parts (testing.md, "Slow CI runner").
+          MC_SLOW_RUNNER: "1"
         run: swift test --parallel
 
       - name: Upload rendered snapshots
