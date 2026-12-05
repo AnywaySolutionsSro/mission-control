@@ -130,11 +130,17 @@ struct AppViewTests {
 
         rig.store.save(role: .both, clientConfig: nil)
         rig.store.preferences.supervisorGoalsHidden = true
+        rig.store.preferences.sessionInspectorShown = false
         let running = shell(rig)
         let actions = CommandActions(shell: running)
         #expect(actions.isRunning)
         // The Supervisor page's goals column starts as the user last left it.
         #expect(running.model.supervisorPage.columnsState.goalsCollapsed)
+        // So does the session inspector, and its button saves the choice (SES1).
+        #expect(!running.model.sessionInspector.state.isShown)
+        #expect(!actions.canToggleInspector)
+        running.model.sessionInspector.saveShown(true)
+        #expect(rig.store.preferences.sessionInspectorShown)
         // A running role lands on Home; ⌘0 comes back to it.
         #expect(running.model.selection.area == .home)
         actions.showSessions()

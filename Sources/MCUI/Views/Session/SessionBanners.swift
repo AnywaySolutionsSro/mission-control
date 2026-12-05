@@ -204,7 +204,7 @@ struct SessionBannerRow: View {
     let agentName: String
     let now: Date
     let button: (title: String, key: String?, perform: () -> Void)?
-    var onDismiss: () -> Void = {}
+    let onDismiss: () -> Void
     @State private var isExpanded: Bool
 
     init(
