@@ -140,7 +140,8 @@ extension StreamRecorder {
     }
 }
 
-@Suite struct AutomaticHousekeepingEngineTests {
+/// Real git runs here (the rig is a real repository), so the suite opts in to real processes.
+@Suite(.realProcesses) struct AutomaticHousekeepingEngineTests {
     @Test func aDueRunRemovesEachClassItsOwnWayAndLogsIt() async throws {
         let r = try await HousekeepingRig()
         defer { r.cleanup() }
