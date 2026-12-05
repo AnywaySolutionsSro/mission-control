@@ -132,7 +132,16 @@ extension AppModel {
         let input = SentInput(id: clientId, text: text, sentAt: clock(), mentions: mentions)
         sentInputs = sentInputs.adding(input, to: sessionId)
         showEcho(of: input, in: sessionId)
-        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions))
+        let make: @MainActor @Sendable (PresenceProof?) -> ClientMessage = { proof in
+            ClientMessage.sendText(
+                sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions, proof: proof)
+        }
+        // Text the host takes from a laptop only with a proof (`TextPresence`): Touch ID first,
+        // showing the exact text. Declined, the message is not sent and its chip says so.
+        guard textNeedsPresence(text, sessionId: sessionId) else { return onSend(make(nil)) }
+        sendProven(.message(sessionId: sessionId, text: text), reason: Self.textReason(text), declined: { [weak self] in
+            self?.messageNotConfirmed(clientId, in: sessionId)
+        }, make)
     }
 
     /// "Take back" on a message the agent holds for its next step: the host is asked to

@@ -12,11 +12,11 @@ import Testing
     var session: String { FlakyHost.session }
 
     private func texts(_ messages: [ClientMessage]) -> [String] {
-        messages.compactMap { if case .sendText(_, let text, _, _, _) = $0 { text } else { nil } }
+        messages.compactMap { if case .sendText(_, let text, _, _, _, _) = $0 { text } else { nil } }
     }
 
     private func clientIds(_ messages: [ClientMessage]) -> [UUID] {
-        messages.compactMap { if case .sendText(_, _, let id, _, _) = $0 { id } else { nil } }
+        messages.compactMap { if case .sendText(_, _, let id, _, _, _) = $0 { id } else { nil } }
     }
 
     // MARK: Rows
@@ -176,7 +176,7 @@ import Testing
         host.model.deliver("see @README.md", to: session, clientId: id, mentions: [file])
         host.pump()
         host.restore()
-        let again = host.sent.all.filter { if case .sendText(_, _, id?, _, _) = $0 { true } else { false } }
+        let again = host.sent.all.filter { if case .sendText(_, _, id?, _, _, _) = $0 { true } else { false } }
         #expect(again.count == 2)
         #expect(again.last == .sendText(sessionId: session, text: "see @README.md", clientId: id, mentions: [file]))
     }

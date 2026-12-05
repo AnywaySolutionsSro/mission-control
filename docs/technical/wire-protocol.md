@@ -500,7 +500,7 @@ without one (an older host) settles the oldest stop still awaited in that sessio
 
 Two existing messages gained optional fields:
 
-- `sendText`: `clientId`, `mentions`, `queue`.
+- `sendText`: `clientId`, `mentions`, `queue`, `proof` (a laptop's proof for text that needs one, [presence-and-phone.md](presence-and-phone.md#what-needs-a-proof)).
 - `decide`: `scope`, `form`, `switchMode`.
 
 Without the new fields both encode exactly as in version 2.

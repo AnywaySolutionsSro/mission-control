@@ -144,6 +144,16 @@ What goes in is exactly what the row shows: `@path` for a file or folder, `@name
 
 A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 
+### Touch ID for some messages on a laptop
+
+On a laptop, a few messages ask for Touch ID before they are sent. The prompt shows the exact text you are sending. Without the confirmation the message is not sent, a toast says so, and its chip reads as not sent so you can send it again.
+
+- **A mention of a file outside the session's project**, typed by hand: a full path (`@/etc/hosts`), a path in your home folder (`@~/notes.txt`) or one that climbs out (`@../other/file`). The agent may read a mentioned file without asking you first.
+- **A mention of a file that may hold secrets**, even inside the project: for example `@.env`, anything in `.ssh`, `.aws` or `.git`, or a key file such as `id_ed25519` or `server.pem`.
+- **A command that changes the agent's settings**, typed as a message: `/config`, `/agents`, `/output-style`, `/import`, `/fast`, `/autocompact` and `/advisor` for Claude, and any command the palette marks as changing your configuration (for example Codex's `/init`).
+
+Mentions of files inside the project, agents and skills need nothing. A new session's first prompt follows the same rule, and its Touch ID also covers the session's mode. On the Studio itself, nothing asks. A laptop without an approval key can't send these messages; set up access again in **Settings › Security**.
+
 ## Commands: `/` and the command palette
 
 The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.
