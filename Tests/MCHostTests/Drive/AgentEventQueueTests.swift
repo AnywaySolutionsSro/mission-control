@@ -118,6 +118,6 @@ struct AgentEventQueueTests {
             return 1
         }
         guard case .late = stuck else { Issue.record("late was expected"); return }
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ContinuousClock.now - started < .seconds(120))
     }
 }

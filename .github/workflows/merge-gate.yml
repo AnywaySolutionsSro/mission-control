@@ -34,6 +34,11 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'merge-gate')
     runs-on: xcode-27
     timeout-minutes: 150
+    env:
+      # The hosted runner is a slower macOS VM than the Studio (docs/technical/testing.md,
+      # "Slow CI runner"): motion tests skip their frame-exact parts, and a test that fails in
+      # the full run is run again alone in a fresh process; it passes only if it passes there.
+      MC_SLOW_RUNNER: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +56,10 @@ jobs:
           command -v nc
 
       - name: scripts/check.sh (100% coverage gate)
+        env:
+          # check.sh's hang watchdog, build included. The runner's cold build alone takes
+          # about 18 minutes; 90 minutes leaves the job time for build-app.sh and e2e.sh.
+          MC_TEST_DEADLINE: "5400"
         run: scripts/check.sh
 
       - name: scripts/build-app.sh (ad hoc)

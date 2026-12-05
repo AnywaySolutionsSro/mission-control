@@ -253,11 +253,11 @@ import Testing
         let h = try await stubHarness([stub])
         defer { h.cleanup() }
         try await h.start()
-        // The stuck stop takes an hour; twenty times the limit is far below that.
+        // The stuck stop takes an hour; two minutes is far below that, and far above a slow runner.
         let limit = Duration.milliseconds(100)
         let began = ContinuousClock.now
         await h.engine.shutdownSessions(within: limit)
-        #expect(ContinuousClock.now - began < limit * 20 * 10)
+        #expect(ContinuousClock.now - began < .seconds(120))
         #expect(stub.calls.stops == 1)
     }
 

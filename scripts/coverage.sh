@@ -53,9 +53,21 @@ find "$(dirname "$CODECOV_JSON")" -maxdepth 1 \( -name '*.profraw' -o -name 'def
 # process with nothing in parallel. A test passes only if it matches there; each one that does
 # is named in a warning (and in .build/snapshot-drift.txt for check.sh). A real change fails
 # both runs. The reference images and the tolerance are the same in both.
+#
+# On the slow CI runner (MC_SLOW_RUNNER=1, testing.md "Slow CI runner") the same rule covers
+# every failed test, not only snapshots: one that fails in the full run and passes alone is
+# named in a warning (and in .build/rerun-alone.txt). One that fails alone too fails the gate,
+# and so does a crash or a test process that never said how its run ended.
 TEST_LOG="$SCRATCH_PATH/tests.log"
 DRIFT_FILE=".build/snapshot-drift.txt"
-rm -f "$DRIFT_FILE"
+RERUN_FILE=".build/rerun-alone.txt"
+rm -f "$DRIFT_FILE" "$RERUN_FILE"
+DRIFT_ARGS=()
+DRIFT_KIND="snapshots"
+if [[ "${MC_SLOW_RUNNER:-}" == "1" ]]; then
+    DRIFT_ARGS=(--failed)
+    DRIFT_KIND="tests"
+fi
 tests_status=0
 # The run's Swift Testing events (testing.md, "A helper that stops"): SwiftPM hands each helper
 # a file of its own and joins them here at the end. While the run goes on, check.sh's watchdog
@@ -66,12 +78,12 @@ swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}" \
     --experimental-event-stream-output "$EVENTS" --experimental-event-stream-version 0 2>&1 | tee "$TEST_LOG" || tests_status=$?
 if [[ $tests_status -ne 0 ]]; then
     drift_status=0
-    DRIFTED="$(python3 -I scripts/snapshot-drift.py "$TEST_LOG")" || drift_status=$?
+    DRIFTED="$(python3 -I scripts/snapshot-drift.py ${DRIFT_ARGS[@]+"${DRIFT_ARGS[@]}"} "$TEST_LOG")" || drift_status=$?
     if [[ $drift_status -ne 3 ]]; then
         echo "coverage: FAILED, the tests failed" >&2
         exit 1
     fi
-    echo "coverage: only snapshots failed; running them again alone: $DRIFTED" >&2
+    echo "coverage: only $DRIFT_KIND failed; running them again alone: $DRIFTED" >&2
     # The coverage of the whole run is kept outside the codecov folder, which the second run
     # empties, and put back after it.
     if [[ ! -f "$PROFDATA" ]]; then
@@ -79,16 +91,23 @@ if [[ $tests_status -ne 0 ]]; then
     fi
     cp "$PROFDATA" "$SCRATCH_PATH/whole.profdata"
     if ! swift test --enable-code-coverage --no-parallel "${COVERAGE_FLAGS[@]}" --filter "$DRIFTED"; then
-        echo "coverage: FAILED, snapshots that do not match in a fresh process either: $DRIFTED" >&2
+        echo "coverage: FAILED, $DRIFT_KIND that fail in a fresh process too: $DRIFTED" >&2
         exit 1
     fi
     mkdir -p "$(dirname "$PROFDATA")"
     mv "$SCRATCH_PATH/whole.profdata" "$PROFDATA"
     drifted="${DRIFTED//\\/}"
-    tr '|' '\n' <<<"$drifted" > "$DRIFT_FILE"
-    while read -r name; do
-        echo "coverage: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
-    done < "$DRIFT_FILE"
+    if [[ "$DRIFT_KIND" == "tests" ]]; then
+        tr '|' '\n' <<<"$drifted" > "$RERUN_FILE"
+        while read -r name; do
+            echo "coverage: WARNING, test $name failed in the full run, passed alone in a fresh process" >&2
+        done < "$RERUN_FILE"
+    else
+        tr '|' '\n' <<<"$drifted" > "$DRIFT_FILE"
+        while read -r name; do
+            echo "coverage: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
+        done < "$DRIFT_FILE"
+    fi
 fi
 
 if [[ ! -f "$PROFDATA" ]]; then

@@ -149,5 +149,11 @@ if [[ -s .build/snapshot-drift.txt ]]; then
         echo "check: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
     done < .build/snapshot-drift.txt
 fi
+# Tests that failed in the full run and passed alone, on the slow CI runner only (coverage.sh).
+if [[ -s .build/rerun-alone.txt ]]; then
+    while read -r name; do
+        echo "check: WARNING, test $name failed in the full run, passed alone in a fresh process" >&2
+    done < .build/rerun-alone.txt
+fi
 
 echo "check: OK"

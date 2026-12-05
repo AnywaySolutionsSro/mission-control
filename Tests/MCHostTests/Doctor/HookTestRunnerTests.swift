@@ -235,9 +235,9 @@ struct HookTestFolder {
         defer { folder.cleanup() }
         let started = ContinuousClock.now
         let output = await SpawnedHookProcess().run(
-            call("sleep 30 & echo $! > child; echo started; wait", in: folder.base), timeout: .milliseconds(500),
+            call("sleep 3600 & echo $! > child; echo started; wait", in: folder.base), timeout: .milliseconds(500),
             maxOutputBytes: 1024)
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ContinuousClock.now - started < .seconds(120))
         #expect(output.timedOut && output.status == nil)
         #expect(String(decoding: output.stdout, as: UTF8.self) == "started\n")
         let child = try #require(Int32(try String(contentsOf: folder.base.appendingPathComponent("child"), encoding: .utf8)
@@ -279,12 +279,12 @@ struct HookTestFolder {
     @Test func aPipeHeldOutsideTheGroupIsClosedAfterTheGrace() async throws {
         let folder = try HookTestFolder()
         defer { folder.cleanup() }
-        let script = "/usr/bin/perl -e 'use POSIX qw(setsid); exit 0 if fork; setsid(); open(my $f, \">\", \"child\"); print $f $$; close $f; sleep 20' & sleep 0.3; echo done"
+        let script = "/usr/bin/perl -e 'use POSIX qw(setsid); exit 0 if fork; setsid(); open(my $f, \">\", \"child\"); print $f $$; close $f; sleep 3600' & sleep 0.3; echo done"
         let started = ContinuousClock.now
         let output = await SpawnedHookProcess().run(call(script, in: folder.base), timeout: .seconds(15), maxOutputBytes: 1024)
         let elapsed = ContinuousClock.now - started
         #expect(output.status == 0 && String(decoding: output.stdout, as: UTF8.self) == "done\n")
-        #expect(elapsed < .seconds(10))
+        #expect(elapsed < .seconds(120))
         let child = Int32(try String(contentsOf: folder.base.appendingPathComponent("child"), encoding: .utf8)) ?? 0
         #expect(child > 0)
         if child > 0 { kill(child, SIGKILL) }

@@ -90,7 +90,7 @@ final class CodexRefusingTransport: AgentTransport, @unchecked Sendable {
 /// Reads a session's events as they come, so a test can look at them while the session runs.
 final class CodexEvents: @unchecked Sendable {
     /// How long `wait` looks before it gives up: a hang limit, never a timing assertion.
-    static let hangLimit: Duration = .seconds(20)
+    static let hangLimit: Duration = .seconds(120)
 
     private let lock = NSLock()
     private var seen: [AgentEvent] = []
