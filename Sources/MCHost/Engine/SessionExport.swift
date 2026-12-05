@@ -3,7 +3,9 @@ import Foundation
 import MCProtocol
 
 /// "Export" (`SessionCommand.export`, spec §9 `/export`): the session's conversation as a
-/// Markdown file inside its own checkout, at `.octopod/exports/<name>.md`.
+/// Markdown file in its project's own checkout, at `.octopod/exports/<name>.md`. Never in a
+/// session's worktree, which goes when the session ends; an export left in one is moved to
+/// the project before the worktree is removed (`SessionExport.rescue`).
 ///
 /// - **Text.** Every string is the agent's or the user's, so each passes `TextSanitizer`
 ///   and is cut; the file is cut at `maxBytes`. Nothing is read from the agent's own files.
@@ -84,20 +86,26 @@ enum SessionExport {
     static func write(
         _ text: String, name: String, checkout: String, bytes: (Int32, Data) -> Bool = SessionExport.writeAll
     ) -> Result<String, Failure> {
-        guard let root = TranscriptTailer.realPath(checkout) else { return .failure(.folder) }
-        let base = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard base >= 0 else { return .failure(.folder) }
-        defer { close(base) }
-        guard let octopod = folder(folder, in: base) else { return .failure(.folder) }
-        defer { close(octopod) }
-        ignoreEverything(in: octopod)
-        guard let exports = folder(subfolder, in: octopod) else { return .failure(.folder) }
+        guard let exports = exportsFolder(of: checkout) else { return .failure(.folder) }
         defer { close(exports) }
         let fd = openat(exports, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
         guard fd >= 0 else { return .failure(.write) }
         defer { close(fd) }
         guard bytes(fd, Data(text.utf8)) else { return .failure(.write) }
         return .success(folder + "/" + subfolder + "/" + name)
+    }
+
+    /// `<checkout>/.octopod/exports`, made when missing (with `.octopod/.gitignore`), opened
+    /// with no symlink followed; nil when it cannot be.
+    static func exportsFolder(of checkout: String) -> Int32? {
+        guard let root = TranscriptTailer.realPath(checkout) else { return nil }
+        let base = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard base >= 0 else { return nil }
+        defer { close(base) }
+        guard let octopod = folder(folder, in: base) else { return nil }
+        defer { close(octopod) }
+        ignoreEverything(in: octopod)
+        return folder(subfolder, in: octopod)
     }
 
     /// Writes all of `data` to `fd`; false when a write fails.

@@ -120,6 +120,10 @@ extension GitService {
     static let hiddenRefusal =
         "The worktree has files git was told not to watch (assume-unchanged or skip-worktree): check them, then remove it in a terminal."
 
+    static let exportsRefusal =
+        "The worktree holds exports that could not be moved to the project's .octopod/exports: move them, then remove it."
+
+    /// The worktree's exports moved to the project (`SessionExport.rescue`), then
     /// `git worktree remove` (git refuses if anything changed since), then the branch with
     /// `-d` (git refuses unless merged), then the record. Returns the outcome for the user.
     func removeIfClean(_ record: WorktreeRecord) async -> Result<String, GitServiceError> {
@@ -132,6 +136,12 @@ extension GitService {
             log("git: kept the worktree of \(record.sessionId): its index hides files from git")
             return .failure(.refused(Self.hiddenRefusal))
         }
+        // git would delete them with the worktree: they go to the project first.
+        guard let moved = SessionExport.rescue(from: record.path, into: record.repoPath) else {
+            log("git: kept the worktree of \(record.sessionId): its exports could not be moved to the project")
+            return .failure(.refused(Self.exportsRefusal))
+        }
+        if moved > 0 { log("git: moved \(moved) exports of \(record.sessionId) to the project's .octopod/exports") }
         let removed: ProcessResult
         do {
             removed = try await writer.git(
