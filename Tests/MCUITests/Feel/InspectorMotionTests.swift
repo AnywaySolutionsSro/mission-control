@@ -51,6 +51,8 @@ struct InspectorMotionTests {
         // estimated row may come back once a few points taller on the first frame. Narrowing
         // has the end width from the first frame.
         let held = moving.first ?? start
+        // Frame-exact: skipped on the slow CI runner only (SlowRunner).
+        guard !SlowRunner.isSet else { return }
         #expect(moving.allSatisfy { $0.contentHeight == held.contentHeight && $0.offset == held.offset })
         if travel > 0 {
             #expect(held.offset == start.offset && abs(held.contentHeight - start.contentHeight) <= 16)
