@@ -117,6 +117,37 @@ struct AppModelMcpTests {
         #expect(model.panels.open == nil)
     }
 
+    /// The inspector's Sign in works without the panel ever opened: it opens the panel, from
+    /// the catalog's list, so the sign-in page shows, and starts the sign-in there.
+    @Test func theInspectorsSignInOpensThePanelAndSignsIn() {
+        let model = makeModel()
+        model.apply(.sessionCatalog(Self.catalog(Self.claude, mcp: [McpServerInfo(name: "web", state: .needsAuth, toolCount: nil)])))
+        #expect(model.panels.state(.mcp, sessionId: Self.claude).content == nil)
+        model.signInMcpFromInspector(server: "web", sessionId: Self.claude)
+        #expect(model.panels.open?.panel == .mcp && model.panels.open?.sessionId == Self.claude)
+        #expect(commands == [.mcpList, .mcpLogin(server: "web")])
+        model.signInMcpFromInspector(server: "web", sessionId: "s-nope")
+        #expect(commands.count == 2)
+    }
+
+    /// A dropped link or a confirmation that could not be written: the sheet leaves Run.
+    @Test func aLostLinkOrAFailedSendLeavesARunningChange() {
+        let model = makeModel()
+        model.openMcpServers(projectPath: Self.project)
+        let preview = McpServersModelTests.preview(.remove(name: "files", scope: .local), path: Self.project)
+        model.mcp.sendProven = { _, _, _, _ in }
+        model.apply(.mcpChangePreview(preview))
+        model.mcp.confirm()
+        #expect(model.mcp.phase == .running(preview))
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.mcp.phase == .list && model.mcp.notice?.text == McpServersModel.unansweredNotice && !model.mcp.isLoading)
+        model.apply(.connected)
+        model.apply(.mcpChangePreview(preview))
+        model.mcp.confirm()
+        model.sendFailed(.confirmMcpChange(token: preview.token, proof: nil))
+        #expect(model.mcp.phase == .list && model.mcp.notice?.text == McpServersModel.unansweredNotice)
+    }
+
     @Test func thePageOfABadAddressIsNotOpened() async {
         let model = makeModel()
         model.apply(.sessionCatalog(Self.catalog(Self.codex, mcp: [McpServerInfo(name: "cf", state: .needsAuth, toolCount: nil)])))

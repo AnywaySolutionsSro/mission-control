@@ -151,6 +151,18 @@ struct McpOffClientTests {
         #expect(sent.all.last == .runCommand(sessionId: Self.claude, command: .mcpLogin(server: "web")))
     }
 
+    /// The inspector offers no Sign in for a server off in Octopod and doesn't count it.
+    @Test func theInspectorLeavesAServerOffInOctopodAlone() {
+        let model = makeModel()
+        model.apply(Self.needAuth(["web", "drive"]))
+        model.apply(Self.hostOff(["web"]))
+        model.signInMcpFromInspector(server: "web", sessionId: Self.claude)
+        #expect(model.panels.open == nil && !sent.all.contains { if case .runCommand = $0 { true } else { false } })
+        let servers = PanelServer.rows(model.catalog(for: Self.claude)?.mcp ?? [])
+        #expect(InspectorMcpSection.needSignIn(servers, off: model.mcpOffNames(.claude)) == 1)
+        #expect(InspectorMcpSection.needSignIn(servers, off: []) == 2)
+    }
+
     @Test func aSwitchWhoseStudioWentDuringTouchIDIsNotSent() async {
         let model = makeModel(signer: FakePresenceSigner())
         model.setMcpServer(Self.gmail, use: false, agent: .claude)

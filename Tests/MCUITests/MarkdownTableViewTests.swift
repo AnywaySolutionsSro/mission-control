@@ -170,15 +170,25 @@ struct MarkdownTableViewActionTests {
     }
 
     @Test func theHostOpensAndClosesTheFullView() {
-        var host = TableViewerHost(pasteboard: PasteboardWriter { _ in })
+        let shown = TableViewPresence()
+        var host = TableViewerHost(pasteboard: PasteboardWriter { _ in }, presence: { shown.states.append($0) })
         let table = TableSamples.table(TableSamples.narrow)
         let view = NSHostingView(rootView: Color.clear.modifier(host))
         view.layoutSubtreeIfNeeded()
         host.open(table)
         host.close()
+        host.dismissed()
+        // The model hears while the view is up, so the session's chords wait (I3).
+        #expect(shown.states == [true, false, false])
         host = TableViewerHost()
         _ = NSHostingView(rootView: Color.clear.modifier(host))
     }
+}
+
+/// What a table view host told the model.
+@MainActor
+final class TableViewPresence {
+    var states: [Bool] = []
 }
 
 /// Counts how often its cells are measured.

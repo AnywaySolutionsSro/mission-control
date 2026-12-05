@@ -1400,7 +1400,11 @@ its target moves, so a second change redirects the first instead of restarting i
   through `sendProven` and sends the return again; a declined prompt sends nothing and ends
   the return. Without a key, or with no return on its way, the refusal is shown like any other.
 - **⌘T** (`toggleTerminal`) does nothing while a sheet is open (`hasOpenSheet`: a panel, the
-  review, New session, a sign-in). The menu item ignores a held key's repeats
+  review, New session, a sign-in, the MCP servers sheet, `git.sheet` or `git.preview`, the full
+  table view). ⌘., ⌘E, ⌘⇧R
+  and ⌘K (to open the palette) wait the same way (`performSessionCommand`); ⌘K still closes
+  an open palette. `TableViewerHost` reports the table view through
+  `AppModel.tableViewChanged` into `isTableViewOpen`. The menu item ignores a held key's repeats
   (`CommandActions.isKeyRepeat`, `Sources/MCUI/App/AppScenes.swift`); the window's key
   handler only takes key-down presses.
 - **No agent text in a command.** The messages carry the session id only. `TerminalPane`
@@ -1495,7 +1499,7 @@ its own models:
 | Artifacts | `artifacts.listings` (listed on first show), the first 8 | `ArtifactChip`, `ArtifactsPanel` sheet |
 | Ports | `ports.ports(for:)`, watched while shown (counted watches) | `PortRow` |
 | Context and usage | `contextUsed`, `dashboardData.sessionUsage[id].costUSD`, `dashboard.usage` for the agent | `MeterBar`, the Context and Usage panels |
-| MCP servers | `catalog(for:).mcp` through `PanelServer.rows` (only with servers) | `McpServerRow`, `signInMcp`, the MCP panel |
+| MCP servers | `catalog(for:).mcp` through `PanelServer.rows` (only with servers); servers in `mcpOffNames` show "Off in Octopod", get no Sign in and don't count in "need sign-in" (`InspectorMcpSection.needSignIn`) | `McpServerRow`, `signInMcpFromInspector` (opens the MCP panel, seeded from the catalog, then `signInMcp`, so the sign-in page shows), the MCP panel |
 
 `SessionInspectorLayout.placement(isWide:state:)` places it: on a wide session a column unless
 the user hid it (`SessionInspectorState.isShown`, saved as

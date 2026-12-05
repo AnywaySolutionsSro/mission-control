@@ -119,6 +119,8 @@ On the laptop, **Settings › Security › App lock › Ask again before approvi
 - **Dangerous only** (the default): requests the rules always send to you;
 - **Every approval**.
 
+If Octopod locks again while that Touch ID prompt is up (the Mac slept, or sat idle), the approval isn't given and Octopod stays locked. Unlock it and approve again.
+
 With the approval key set up (see [Connecting the laptop](connecting-the-laptop.md#touch-id-confirmations)), a dangerous approval is always confirmed with Touch ID, and the Studio checks that confirmation. The confirmation is for exactly what you approved: this time or for this session, the mode a plan continues in, and the values you typed into a form.
 
 ## Asking the supervisor about a request
