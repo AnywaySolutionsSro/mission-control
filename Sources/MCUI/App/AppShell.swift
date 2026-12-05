@@ -71,6 +71,9 @@ public struct AppEnvironment {
     public var userLogs: URL?
     /// Shows files in Finder (Settings' **Show in Finder**); nil shows nothing.
     public var revealer: (any ArtifactRevealing)?
+    /// The laptop benchmark, when the app was launched with `--octopod-benchmark`; nil
+    /// otherwise (always in tests that do not run one).
+    public var benchmark: BenchmarkLaunch?
 
     public init(
         store: RoleStore,
@@ -105,8 +108,10 @@ public struct AppEnvironment {
         removeUndoKey: @escaping @MainActor (Any) -> Void = { _ in },
         access: AccessEnvironment? = nil,
         userLogs: URL? = nil,
-        revealer: (any ArtifactRevealing)? = nil
+        revealer: (any ArtifactRevealing)? = nil,
+        benchmark: BenchmarkLaunch? = nil
     ) {
+        self.benchmark = benchmark
         self.userLogs = userLogs
         self.revealer = revealer
         self.installUndoKey = installUndoKey
@@ -258,6 +263,8 @@ public final class AppShell {
     @ObservationIgnored public private(set) var diagnostics: PerfDiagnostics!
     /// Where the diagnostics log is written (`DiagnosticsLog`).
     @ObservationIgnored public private(set) var diagnosticsLog: DiagnosticsLog!
+    /// The laptop benchmark's run, while it runs (`--octopod-benchmark`).
+    @ObservationIgnored private(set) var benchmarkRun: Task<BenchmarkResult, Never>?
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
     /// The supervisor's API key, while this Mac runs the host (which owns the key).
@@ -324,6 +331,7 @@ public final class AppShell {
             }
         }
         environment.observeActivity { lock.noteActivity() }
+        startBenchmark()
         let options: LaunchOptions
         switch environment.options {
         case .success(let parsed):
@@ -357,6 +365,17 @@ public final class AppShell {
         self.diagnostics = diagnostics
         settings.onDiagnosticsChange = { diagnostics.set(on: $0) }
         diagnostics.set(on: settings.performanceDiagnostics)
+    }
+
+    /// The benchmark the launch asked for: it waits for the role to run and connect.
+    private func startBenchmark() {
+        guard let launch = environment.benchmark else { return }
+        let output = BenchmarkOutput(
+            directory: launch.directory, tag: try? launch.options.get().tag, date: Date(), log: environment.log)
+        let run = BenchmarkRun(
+            options: launch.options, app: ShellBenchmarkApp(launch: launch, shell: self), output: output, timing: launch.timing,
+            deliver: launch.deliver)
+        benchmarkRun = Task { await run.run() }
     }
 
     /// The update prompt's line about pending decisions: only where the host runs, since

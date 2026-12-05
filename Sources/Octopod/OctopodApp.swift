@@ -177,7 +177,13 @@ extension AppEnvironment {
             access: LiveSystem.access(),
             userLogs: DiagnosticsLog.userLogsFolder(
                 library: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]),
-            revealer: NSWorkspace.shared
+            revealer: NSWorkspace.shared,
+            benchmark: BenchmarkOptions.parse(ProcessInfo.processInfo.arguments).map { options in
+                BenchmarkLaunch(
+                    options: options, directory: BenchmarkOutput.folder(home: FileManager.default.homeDirectoryForCurrentUser),
+                    windows: { NSApplication.shared.windows }, screens: { NSScreen.screens },
+                    pointer: { NSEvent.mouseLocation }, quit: { NSApplication.shared.terminate(nil) })
+            }
         )
     }
 }

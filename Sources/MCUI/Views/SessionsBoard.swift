@@ -118,8 +118,10 @@ struct SessionsBoard: View {
 
     @ViewBuilder private var sessionSlot: some View {
         if let session = model.shownSession {
+            // Takes the room beside the list without being measured for it (`FillLayout`).
             SessionView(model: model, session: session, host: host)
                 .id(session.id)
+                .fillsProposal()
         } else {
             EmptyStates.pickSession
         }
