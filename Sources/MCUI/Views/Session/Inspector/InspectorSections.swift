@@ -63,12 +63,24 @@ struct InspectorPlanSection: View {
     let timeline: TimelineStore?
     let store: SessionInspectorStore
 
+    /// Each step with a stable id: its title, numbered when the title repeats ("Test",
+    /// "Test#2"). A step keeps its id when its state changes or a step is added elsewhere,
+    /// so its chip is updated in place rather than rebuilt.
+    static func keyed(_ steps: [PlanStep]) -> [(id: String, step: PlanStep)] {
+        var seen: [String: Int] = [:]
+        return steps.map { step in
+            let count = (seen[step.title] ?? 0) + 1
+            seen[step.title] = count
+            return (count == 1 ? step.title : step.title + "#\(count)", step)
+        }
+    }
+
     var body: some View {
         let now = timeline?.now ?? NowModel(plan: nil)
         if !now.steps.isEmpty {
             InspectorSectionView(section: .plan, store: store, count: "\(now.doneCount) of \(now.total) done") {
-                ForEach(Array(now.steps.enumerated()), id: \.offset) { _, step in
-                    NowStepChip(step: step)
+                ForEach(Self.keyed(now.steps), id: \.id) { entry in
+                    NowStepChip(step: entry.step)
                 }
             }
         }

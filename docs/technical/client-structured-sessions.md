@@ -1436,8 +1436,11 @@ quiet second button where there is one (`SessionBannerActions.secondary`, the MC
 **Don't ask for these**), the button and ×. The whole text is the line's `.help` and its accessibility label.
 `AppModel.dismissNotice(_:sessionId:)` keeps the dismissed `SessionBanner` value in
 `SessionInspectorStore.dismissedNotices` (per session, one per kind, for the run of the app):
-a banner whose value changes (another server, another reset time) shows again. Only a banner
-that shows can be dismissed. Every button is `focusable(false)`, so a notice never takes the
+a banner whose value changes (another server, another reset time) shows again. After every
+message from the host (`AppModel.apply(_:)`), `pruneDismissedNotices()` forgets a dismissed
+banner that no longer shows (or whose session is gone), so the same problem returning (a
+second crash, a new sign-in expiry) shows its notice again. Only a banner that shows can be
+dismissed. Every button is `focusable(false)`, so a notice never takes the
 keyboard. A notice is a row above the list; the list's scroll position and follow state do
 not change.
 
@@ -1496,7 +1499,9 @@ its own models:
 `SessionInspectorLayout.placement(isWide:state:)` places it: on a wide session a column unless
 the user hid it (`SessionInspectorState.isShown`, saved as
 `AppPreferences.sessionInspectorShown`, shown by default, wired in `AppShell`); on a narrow one
-an overlay while `isOverlaid`. `AppModel.toggleInspector()` (the header button, the
+an overlay while `isOverlaid`. The overlay is attached to the conversation's list
+(`ConversationBody`), so it is as tall as the list and never covers the notices, a pending
+approval (`InlineApprovals`) or the composer. `AppModel.toggleInspector()` (the header button, the
 inspector's ×, `KeyIntent.toggleInspector`, ⌃⌘I from the catalog's `anywhere` rows, View ›
 Show or Hide Inspector) flips the one that applies. It runs before the text-editing guard in
 `perform`, so it works from the composer. Crossing the 1,440 pt window width and switching session
@@ -1739,7 +1744,8 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   replaces the view; the palette then returns focus where the view took it from.
 - **Header chip.** `RunningAgentsChip` ("N agents") shows in the session header while
   `runningAgents(in:)` (running subagent calls, counted without building rows, plus live
-  tasks) is above 0; its help is `AgentsStrip.text`. The inspector's Agents part lists the rows.
+  tasks) is above 0; its help is `RunningAgentsChip.help`. Below the `chips` fit the chip is
+  left off the line and its help is listed in the "…" menu. The inspector's Agents part lists the rows.
 - **Older hosts.** Without `startedAt`, `toolUseId` and `tokens`, the view is as before:
   a task's start is when this client first saw it listed, a Claude agent run in the
   background can appear twice (its launching call, done once launched, and its task), no

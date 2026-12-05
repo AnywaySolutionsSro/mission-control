@@ -139,6 +139,9 @@ struct AppViewTests {
         // So does the session inspector, and its button saves the choice (SES1).
         #expect(!running.model.sessionInspector.state.isShown)
         #expect(!actions.canToggleInspector)
+        // The View menu's item asks the model; with no session shown it does nothing.
+        actions.toggleInspector()
+        #expect(!running.model.sessionInspector.state.isShown)
         running.model.sessionInspector.saveShown(true)
         #expect(rig.store.preferences.sessionInspectorShown)
         // A running role lands on Home; ⌘0 comes back to it.

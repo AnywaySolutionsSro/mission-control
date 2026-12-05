@@ -194,7 +194,7 @@ struct SessionBanners: View {
     /// Room under the last notice; none while there is no notice.
     let trailingGap: CGFloat
     /// A notice's ×: it goes until it changes.
-    var onDismiss: (SessionBanner) -> Void = { _ in }
+    let onDismiss: (SessionBanner) -> Void
 
     var body: some View {
         VStack(spacing: Metrics.xs) {
@@ -202,7 +202,7 @@ struct SessionBanners: View {
                 SessionBannerRow(
                     banner: banner, agentName: AgentBadge.style(for: agent).label, now: now,
                     button: actions.button(for: banner), secondary: actions.secondary(for: banner),
-                    onDismiss: { onDismiss(banner) })
+                    onDismiss: onDismiss)
                     .arrives(.banner)
             }
         }
@@ -219,12 +219,13 @@ struct SessionBannerRow: View {
     let button: (title: String, key: String?, perform: () -> Void)?
     /// A second, quieter button (the MCP notice's **Don't ask for these**).
     let secondary: (title: String, perform: () -> Void)?
-    let onDismiss: () -> Void
+    /// The ×: this notice goes until it changes or clears.
+    let onDismiss: (SessionBanner) -> Void
     @State private var isExpanded: Bool
 
     init(
         banner: SessionBanner, agentName: String, now: Date, button: (title: String, key: String?, perform: () -> Void)?,
-        secondary: (title: String, perform: () -> Void)? = nil, onDismiss: @escaping () -> Void = {},
+        secondary: (title: String, perform: () -> Void)? = nil, onDismiss: @escaping (SessionBanner) -> Void,
         isExpanded: Bool = false
     ) {
         self.banner = banner
@@ -270,7 +271,7 @@ struct SessionBannerRow: View {
                 .focusable(false)
                 .fixedSize()
             }
-            Button(action: onDismiss) {
+            Button(action: dismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .frame(width: 20, height: 20)
@@ -318,5 +319,9 @@ struct SessionBannerRow: View {
 
     func toggle() {
         isExpanded.toggle()
+    }
+
+    func dismiss() {
+        onDismiss(banner)
     }
 }

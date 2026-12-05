@@ -185,10 +185,13 @@ struct SessionInspectorViewTests {
             actions: SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}, resume: {}), trailingGap: 0,
             onDismiss: { dismissed.append($0) })
         render(banners, width: 700, height: 120)
-        let row = SessionBannerRow(banner: .crashed, agentName: "Claude", now: Fixtures.now, button: nil, isExpanded: true)
+        let row = SessionBannerRow(
+            banner: .crashed, agentName: "Claude", now: Fixtures.now, button: nil,
+            onDismiss: { dismissed.append($0) }, isExpanded: true)
         render(row, width: 400, height: 120)
         row.toggle()
-        banners.onDismiss(.crashed)
+        // The row's × hands its own notice to the list's dismiss.
+        row.dismiss()
         #expect(dismissed == [.crashed])
     }
 
@@ -211,4 +214,49 @@ struct SessionInspectorViewTests {
         view.dismissNotice(notice)
         #expect(model.notices(for: F.claudeId).isEmpty)
     }
+
+    // MARK: SES2: what the gate found undrawn
+
+    @Test func theLiveSessionsPortsAndChangesShowTheirCounts() throws {
+        let model = try makeModel()
+        let row = try row(model)
+        let store = model.sessionInspector
+        // The host lists ports only for a watched session.
+        model.ports.watch([F.claudeId])
+        model.ports.apply(.ports(sessionId: F.claudeId, ports: [
+            SessionPort(sessionId: F.claudeId, port: 5173, processName: "node", address: .loopbackV6),
+        ]))
+        #expect(model.ports.ports(for: [F.claudeId]).count == 1)
+        model.changeCounts[F.claudeId] = 3
+        render(InspectorPortsSection(ports: model.ports, sessionId: F.claudeId, store: store), width: 320, height: 200)
+        render(InspectorChangesSection(model: model, session: row, store: store), width: 320, height: 200)
+        render(InspectorPlanSection(timeline: nil, store: store), width: 320, height: 100)
+    }
+
+    @Test func backgroundWorkDrawsInTheHeaderAndTheAgentsPart() throws {
+        let model = try makeModel(status: .idle)
+        let row = try row(model)
+        #expect(row.showsBackground)
+        render(SessionHeader(model: model, session: row, isEnded: false, isLocal: false), height: 60)
+        // Its list open (the inspector's default) and folded (its Hide).
+        for expanded in [true, false] {
+            render(
+                BackgroundWorkView(tasks: row.backgroundTasks, agent: .claude, isExpanded: expanded, onToggle: {}, onStop: { _ in }),
+                width: 320, height: 160)
+        }
+        // One running subagent: "1 agent".
+        let one = F.model(sessions: [F.session(tasks: [F.shell])], items: [F.task("t9", "Look around")], sent: sent)
+        #expect(one.runningAgents(in: F.claudeId) == 2)
+        let single = F.model(sessions: [F.session()], items: [F.task("t9", "Look around")], sent: sent)
+        #expect(single.runningAgents(in: F.claudeId) == 1)
+        render(RunningAgentsChip(model: single, sessionId: F.claudeId), width: 200, height: 40)
+    }
+
+    @Test func theOverlaySlidesUnlessMotionIsReduced() {
+        _ = InspectorMotion.overlayTransition(reduceMotion: false)
+        _ = InspectorMotion.overlayTransition(reduceMotion: true)
+        #expect(InspectorMotion.overlay(reduceMotion: true) == nil)
+        #expect(InspectorMotion.overlay(reduceMotion: false) != nil)
+    }
 }
+
