@@ -112,6 +112,15 @@ public enum PresenceStatement: Equatable, Sendable {
     /// (`ClientMessage.setMcpServersOff`): it changes what every session of the agent loads.
     /// `namesHash` binds the exact names (`mcpUse(agent:names:off:)`).
     case mcpUse(agent: AgentKind, off: Bool, namesHash: String)
+    /// Sending text `textHash` (`message(sessionId:text:)`) to session `sessionId` from a laptop:
+    /// text with an `@` mention outside the session's checkout or of a secret, or a slash
+    /// command that writes the agent's configuration (`TextPresence`, SEC2). A proof for one
+    /// text or session never fits another.
+    case message(sessionId: String, textHash: String)
+    /// Starting a session in `projectPath` in `mode` (nil: the default) with a prompt that
+    /// needs a proof as a message would (`startPrompt(projectPath:mode:prompt:)`). It covers
+    /// the mode too: a proof for one prompt, folder or mode never fits another.
+    case startPrompt(projectPath: String, mode: PermissionMode?, promptHash: String)
 
     static let version = "mc-presence-1"
 
@@ -197,8 +206,22 @@ public enum PresenceStatement: Equatable, Sendable {
         case .mcpChange(let token, let commandHash): ["mcp-change", token.uuidString.lowercased(), commandHash]
         case .trustFolder(let agent, let path): ["folder-trust", agent.rawValue, Self.hash(path)]
         case .mcpUse(let agent, let off, let namesHash): ["mcp-use", agent.rawValue, off ? "off" : "on", namesHash]
+        case .message(let sessionId, let textHash): ["message", Self.hash(sessionId), textHash]
+        case .startPrompt(let projectPath, let mode, let promptHash):
+            ["start-prompt", mode?.rawValue ?? "default", Self.hash(projectPath), promptHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
+    }
+
+    /// The statement for sending `text`, exactly as the client sends it, to `sessionId`.
+    public static func message(sessionId: String, text: String) -> PresenceStatement {
+        .message(sessionId: sessionId, textHash: hash(text))
+    }
+
+    /// The statement for starting a session in `projectPath` in `mode` with `prompt`, exactly
+    /// as the client sends it.
+    public static func startPrompt(projectPath: String, mode: PermissionMode?, prompt: String) -> PresenceStatement {
+        .startPrompt(projectPath: projectPath, mode: mode, promptHash: hash(prompt))
     }
 
     /// The statement for a config change whose files will have `newHashes` (each file's

@@ -15,7 +15,7 @@ struct MentionSendTests {
     var sent: SentMessages { base.sent }
 
     var sentMentions: [[Mention]?] {
-        sent.all.compactMap { if case .sendText(_, _, _, let mentions, _) = $0 { mentions } else { nil } }
+        sent.all.compactMap { if case .sendText(_, _, _, let mentions, _, _) = $0 { mentions } else { nil } }
     }
 
     /// A model whose draft holds `@planner` (accepted) and then `rest`.

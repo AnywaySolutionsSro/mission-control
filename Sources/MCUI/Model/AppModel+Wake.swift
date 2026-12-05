@@ -67,7 +67,7 @@ extension AppModel {
     /// A declined wake: the messages held for it are dropped, so the composer offers "Send
     /// again"; a held command or claim is only forgotten.
     private func dropHeld(_ held: [ClientMessage], in sessionId: String) {
-        for case .sendText(_, _, let clientId?, _, _) in held {
+        for case .sendText(_, _, let clientId?, _, _, _) in held {
             sentInputs = sentInputs.applying(.dropped, clientId: clientId, in: sessionId)
         }
     }

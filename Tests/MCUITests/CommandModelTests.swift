@@ -36,7 +36,7 @@ struct CommandModelTests {
     }
 
     var texts: [String] {
-        sent.all.compactMap { if case .sendText(_, let text, _, _, _) = $0 { text } else { nil } }
+        sent.all.compactMap { if case .sendText(_, let text, _, _, _, _) = $0 { text } else { nil } }
     }
 
     func choose(_ title: String, in model: AppModel) {

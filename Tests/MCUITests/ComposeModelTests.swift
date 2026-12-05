@@ -7,13 +7,13 @@ extension ClientMessage {
     /// A `sendText` with its `clientId` left out (nil), so tests can compare what was sent
     /// without knowing the fresh id; every other message as it is.
     var withoutClientId: ClientMessage {
-        guard case .sendText(let sessionId, let text, _, let mentions, let queue) = self else { return self }
+        guard case .sendText(let sessionId, let text, _, let mentions, let queue, _) = self else { return self }
         return .sendText(sessionId: sessionId, text: text, clientId: nil, mentions: mentions, queue: queue)
     }
 
     /// A `sendText`'s `clientId`, nil for anything else.
     var sentClientId: UUID? {
-        guard case .sendText(_, _, let clientId, _, _) = self else { return nil }
+        guard case .sendText(_, _, let clientId, _, _, _) = self else { return nil }
         return clientId
     }
 }

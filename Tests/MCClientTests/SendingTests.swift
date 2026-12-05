@@ -146,7 +146,7 @@ import Testing
         // When the pipe drains everything goes out, in the order sent.
         channel.releaseWrites()
         await waitUntil { channel.sent.count == 52 }
-        let texts = channel.sent.compactMap { if case .sendText(_, let text, _, _, _) = $0 { text } else { nil } }
+        let texts = channel.sent.compactMap { if case .sendText(_, let text, _, _, _, _) = $0 { text } else { nil } }
         #expect(texts == (1...50).map { "t\($0)" })
         await connection.stop()
     }
