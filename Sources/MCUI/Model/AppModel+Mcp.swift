@@ -64,6 +64,7 @@ extension AppModel {
         case .signInMcpServer: server.map(signInMcpServer)
         case .refreshMcpServers: mcp.refresh()
         case .switchMcpAgent: mcp.show(agent: sheet.agent == .claude ? .codex : .claude)
+        case .toggleMcpUse: toggleSelectedMcpUse()
         case .cancel: mcp.cancel()
         default: return false
         }
@@ -73,10 +74,11 @@ extension AppModel {
     // MARK: Sign-in
 
     /// The sheet's Sign in: the server's session asks its agent for the page, which then
-    /// opens in this Mac's browser. Only for a server that needs a sign-in now.
+    /// opens in this Mac's browser. Only for a server that needs a sign-in now and that is not
+    /// turned off in Octopod.
     public func signInMcpServer(_ server: McpServerEntry) {
-        guard connection == .connected, let sessionId = server.signInSession, liveSession(sessionId) != nil,
-              mcpState(of: server) == .needsAuth
+        guard connection == .connected, let sessionId = server.signInSession, let session = liveSession(sessionId),
+              mcpState(of: server) == .needsAuth, !mcpOffNames(session.agent).contains(server.name)
         else { return }
         startMcpSignIn(server.name, sessionId: sessionId)
     }

@@ -120,6 +120,8 @@ extension AppModel {
             projectSources.removalFailed(path, reason: Self.sourcesOfflineMessage)
         case .dismissIdea(let id, _):
             projectPage?.restoreIdea(id)
+        case .setMcpServersOff:
+            mcpOff.refused()
         default:
             break
         }

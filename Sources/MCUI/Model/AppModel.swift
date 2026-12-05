@@ -427,6 +427,8 @@ public final class AppModel {
     public let git = GitPanelModel()
     /// The MCP servers sheet (`AppModel+Mcp`).
     public let mcp = McpServersModel()
+    /// The MCP servers turned off in Octopod (`AppModel+McpOff`).
+    public let mcpOff = McpOffModel()
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
@@ -581,6 +583,8 @@ public final class AppModel {
             return
         case .mcpServers, .mcpChangePreview, .mcpChangeResult:
             mcp.apply(message)
+        case .mcpServersOff(let off):
+            mcpOff.apply(off)
         case .gitActionResult(let result):
             git.apply(message)
             showToast(result.succeeded ? .info : .error, CardText.plain(result.message, maxLength: Limits.toast))
@@ -637,6 +641,7 @@ public final class AppModel {
             linkReset()
             // The host lists them again after its snapshot when there are any.
             lingering = LingeringStore()
+            mcpOff.snapshotArrived()
             let listed = Set(newSessions.map(\.id))
             noteGone(sessions.map(\.id).filter { !listed.contains($0) })
             listed.forEach(noteBack)

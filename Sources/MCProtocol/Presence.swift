@@ -108,6 +108,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// trusts `path` in its own config, where it widens what every later session there may
     /// do. A proof for one folder or agent never fits another.
     case trustFolder(agent: AgentKind, path: String)
+    /// Turning MCP servers of `agent` off in Octopod (`off`), or back on
+    /// (`ClientMessage.setMcpServersOff`): it changes what every session of the agent loads.
+    /// `namesHash` binds the exact names (`mcpUse(agent:names:off:)`).
+    case mcpUse(agent: AgentKind, off: Bool, namesHash: String)
 
     static let version = "mc-presence-1"
 
@@ -192,6 +196,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .actOnProposal(let proposalId, let actionHash): ["proposal-act", proposalId.uuidString.lowercased(), actionHash]
         case .mcpChange(let token, let commandHash): ["mcp-change", token.uuidString.lowercased(), commandHash]
         case .trustFolder(let agent, let path): ["folder-trust", agent.rawValue, Self.hash(path)]
+        case .mcpUse(let agent, let off, let namesHash): ["mcp-use", agent.rawValue, off ? "off" : "on", namesHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

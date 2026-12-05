@@ -111,6 +111,8 @@ extension HostEngine {
             return await confirmMcpChange(token)
         case .discardMcpChange(let token):
             return discardMcpChange(token)
+        case .setMcpServersOff(let agent, let names, let off, _):
+            return setMcpServersOff(agent, names, off: off)
         case .gitStatus(let target):
             return await gitStatus(target)
         case .previewGitAction(let target, let action):

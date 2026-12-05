@@ -197,8 +197,8 @@ public enum KeyIntent: Hashable, Sendable {
     /// The Supervisor page's goals column (`⌃⌘G`), and its feed on a narrow page (`⌃⌘U`).
     case toggleGoalsColumn, toggleFeedColumn
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
-    /// list again, `a` shows the other agent's.
-    case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
+    /// list again, `a` shows the other agent's, `u` flips the server's **Use in Octopod**.
+    case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent, toggleMcpUse
     /// The full table view: ← / → move between cells (↑ / ↓ are `movePrevious` / `moveNext`),
     /// ⇧ with an arrow extends the selection, ⌘A selects every cell, ⌘C copies the selection,
     /// Return sorts by the selected cell's column.
@@ -229,7 +229,7 @@ public enum KeyIntent: Hashable, Sendable {
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
         .toggleGoalsColumn, .toggleFeedColumn,
-        .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
+        .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent, .toggleMcpUse,
         .moveLeft, .moveRight, .extendUp, .extendDown, .extendLeft, .extendRight, .selectAllCells, .copySelection, .sortColumn,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
