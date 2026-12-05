@@ -96,6 +96,8 @@ struct MarkdownBlockView: View, Equatable {
             MarkdownListView(items: items, ordered: true, start: start)
         case .code(let language, let text):
             CodeBlockView(language: language, text: text, pasteboard: pasteboard)
+        case .table(let table):
+            MarkdownTableView(table: table, pasteboard: pasteboard)
         case .quote(let text):
             MarkdownText(text: text, font: Typography.body, color: Palette.textSecondary)
                 .padding(.leading, Metrics.md)

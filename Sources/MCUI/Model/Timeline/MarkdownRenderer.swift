@@ -6,7 +6,7 @@ import MCProtocol
 ///
 /// The source is sanitized first (`TextSanitizer.multiline`), then split into blocks by
 /// a small line-based parser (paragraphs, ATX headings, bullet and numbered lists, fenced
-/// code, block quotes, rules, pipe tables as aligned code). Each block's inline text goes
+/// code, block quotes, rules, GFM pipe tables as `MarkdownTable`). Each block's inline text goes
 /// through `MarkdownInline`, which neutralizes links, images and HTML. Everything is
 /// bounded: source length, block count, inline text, code size, line length, nesting.
 public enum MarkdownRenderer {
@@ -22,12 +22,13 @@ public enum MarkdownRenderer {
         public static let listDepth = 3
         public static let language = 24
         public static let url = 120
-        public static let tableColumns = 12
-        public static let tableCell = 40
+        public static let tableColumns = 32
+        public static let tableRows = 1_000
+        /// Characters of a table cell's source.
+        public static let tableCell = 1_000
     }
 
     public static let truncationNotice = "… (truncated, see the terminal)"
-    public static let tableLanguage = "table"
     /// A tab counts as four spaces for indentation and in code.
     static let tabSpaces = "    "
 
@@ -109,7 +110,7 @@ struct MarkdownBlockParser {
             parseQuote()
         } else if let item = MarkdownLine.listItem(line) {
             parseList(item)
-        } else if index + 1 < lines.count, line.contains("|"), MarkdownLine.isDelimiterRow(lines[index + 1]) {
+        } else if MarkdownTableRow.startsTable(lines, at: index) {
             parseTable()
         } else {
             parseParagraph()
@@ -126,7 +127,7 @@ struct MarkdownBlockParser {
     private mutating func parseParagraph() {
         var parts = [lines[index].drop { $0 == " " }]
         index += 1
-        while index < lines.count, !interrupts(lines[index]) {
+        while index < lines.count, !interrupts(lines[index]), !MarkdownTableRow.startsTable(lines, at: index) {
             parts.append(lines[index].drop { $0 == " " })
             index += 1
         }
@@ -160,6 +161,10 @@ struct MarkdownBlockParser {
         index += 1
         while index < lines.count {
             let line = lines[index]
+            if MarkdownTableRow.startsTable(lines, at: index) {
+                // A table in a list ends the list and is drawn as its own block.
+                break
+            }
             if MarkdownLine.isBlank(line) {
                 guard let next = nextNonBlank(after: index), belongs(lines[next], to: list) else { break }
                 index = next
@@ -189,13 +194,13 @@ struct MarkdownBlockParser {
     }
 
     private mutating func parseTable() {
-        var rows = [MarkdownLine.cells(lines[index])]
+        var table = MarkdownTableBuilder(header: lines[index], delimiter: lines[index + 1])
         index += 2
-        while index < lines.count, !MarkdownLine.isBlank(lines[index]), lines[index].contains("|") {
-            rows.append(MarkdownLine.cells(lines[index]))
+        while index < lines.count, MarkdownTableRow.continues(lines[index]) {
+            table.add(lines[index])
             index += 1
         }
-        append(.code(language: MarkdownRenderer.tableLanguage, text: MarkdownTable.layout(rows)))
+        append(.table(table.finish()))
     }
 }
 
@@ -222,40 +227,5 @@ struct MarkdownCodeText {
 
     var text: String {
         (lines + (truncated ? [Self.cutLine] : [])).joined(separator: "\n")
-    }
-}
-
-/// Lays a pipe table out as aligned monospaced text.
-enum MarkdownTable {
-    static let gap = "  "
-    static let ruleMark = "─"
-
-    static func layout(_ rows: [[String]]) -> String {
-        let columns = min(rows[0].count, MarkdownRenderer.Limits.tableColumns)
-        var code = MarkdownCodeText()
-        let cells = rows.map { row in
-            (0..<columns).map { column in
-                column < row.count ? cell(row[column]) : ""
-            }
-        }
-        let widths = (0..<columns).map { column in cells.reduce(0) { max($0, $1[column].count) } }
-        for (number, row) in cells.enumerated() {
-            code.append(Substring(line(row, widths: widths)))
-            if number == 0 {
-                code.append(Substring(widths.map { String(repeating: ruleMark, count: max($0, 1)) }.joined(separator: gap)))
-            }
-        }
-        return code.text
-    }
-
-    private static func cell(_ text: String) -> String {
-        MarkdownInline.bound(MarkdownInline.plainText(text).replacingOccurrences(of: "\n", with: " "),
-                             to: MarkdownRenderer.Limits.tableCell)
-    }
-
-    private static func line(_ row: [String], widths: [Int]) -> String {
-        let padded = zip(row, widths).map { $0 + String(repeating: " ", count: $1 - $0.count) }
-        let joined = padded.joined(separator: gap)
-        return String(joined.reversed().drop { $0 == " " }.reversed())
     }
 }

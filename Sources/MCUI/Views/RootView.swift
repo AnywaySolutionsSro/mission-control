@@ -90,6 +90,8 @@ public struct RootView: View {
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
         .modifier(McpSheets(model: model))
+        // A table's Open, from any conversation, plan or page under the root.
+        .modifier(TableViewerHost())
         .overlay { signIn }
         .overlay { GrantSheetHost(model: model) }
         // The shortcut overlay (`?`, ⌘/), over everything.
