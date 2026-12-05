@@ -18,6 +18,8 @@ public final class PerfDiagnostics {
 
     /// The counters, while diagnostics are on.
     private(set) var probe: RenderProbe?
+    /// Whether the running probe writes `client-perf.log` (not while the benchmark runs).
+    private(set) var writesLog = true
     @ObservationIgnored private let model: AppModel
     @ObservationIgnored private let makeWriter: @MainActor () -> ((String) -> Void)?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -58,8 +60,10 @@ public final class PerfDiagnostics {
     }
 
     /// Turns diagnostics on (a fresh probe, on the model too, and the once-a-second line) or
-    /// off (no probe anywhere, no more lines).
-    public func set(on: Bool) {
+    /// off (no probe anywhere, no more lines). With `writesLog` false the counts are kept and
+    /// delivered through `onSecond` only: nothing is written to `client-perf.log` (the laptop
+    /// benchmark, which takes its data through `onSecond` and writes only to `~/octopod-loop/`).
+    public func set(on: Bool, writesLog: Bool = true) {
         guard on != isOn else { return }
         reporting?.cancel()
         reporting = nil
@@ -71,7 +75,8 @@ public final class PerfDiagnostics {
         let probe = RenderProbe()
         self.probe = probe
         model.probe = probe
-        let write = makeWriter()
+        self.writesLog = writesLog
+        let write = writesLog ? makeWriter() : nil
         reporting = Task { [weak self, sleep] in
             while (try? await sleep(Self.interval)) != nil, let self {
                 self.report(probe, to: write)

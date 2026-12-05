@@ -96,12 +96,13 @@ public final class BenchmarkRun {
         let pointerOver = window.bringUnder(pointer: app.pointer, scrollView: scroller, screen: screen)
         result.environment = environment(window.window, screen: screen, pointerOver: pointerOver)
         startMeters(on: found)
-        await phases(options, window: window, scroller: scroller)
+        try await phases(options, window: window, scroller: scroller)
     }
 
-    private func phases(_ options: BenchmarkOptions, window: BenchmarkWindow, scroller: NSScrollView) async {
+    private func phases(_ options: BenchmarkOptions, window: BenchmarkWindow, scroller: NSScrollView) async throws(BenchmarkStop) {
         enter(.idle)
         await sleep(timing.idle)
+        try checkUnlocked()
         enter(.scroll)
         let driver = ScrollDriver(scrollView: scroller, deliver: deliver)
         await scroll(driver, for: Double(options.seconds))
@@ -109,10 +110,13 @@ public final class BenchmarkRun {
         result.scroll.events = driver.events
         result.scroll.distancePt = FrameStats.rounded(driver.distance)
         result.scroll.documentHeightPt = FrameStats.rounded(Double(scroller.contentView.documentRect.height))
+        try checkUnlocked()
         enter(.sessionList)
         await toggle(app.toggleSessionList)
+        try checkUnlocked()
         enter(.sidebar)
         await toggle(app.toggleSidebarPin)
+        try checkUnlocked()
         enter(.resize)
         for step in timing.resizeSteps {
             window.resize(widthBy: step)
@@ -155,6 +159,12 @@ public final class BenchmarkRun {
             action()
             await sleep(timing.toggleGap)
         }
+    }
+
+    /// Between phases: the app locking (or losing its connection) mid-run ends it with an error;
+    /// what was measured behind the lock would be meaningless, and the lock is never bypassed.
+    private func checkUnlocked() throws(BenchmarkStop) {
+        if let waiting = app.waitingFor { throw BenchmarkStop("stopped: the app is waiting for \(waiting)") }
     }
 
     private func waitUntilReady() async throws(BenchmarkStop) {
