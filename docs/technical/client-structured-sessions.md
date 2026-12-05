@@ -939,6 +939,78 @@ saved as `MissionControl.performanceDiagnostics`; also a launch argument,
   kinds read `name:count`, sorted; `-` is none. Pongs and acknowledgements never reach the
   main actor; only round trips the tile shows are counted (`latency`).
 
+### The laptop benchmark (LOOP1)
+
+`--octopod-benchmark scroll` measures scrolling and panel motion in the running app, on the
+screen it runs on. Without the flag nothing changes: `AppEnvironment.benchmark` is nil and
+no run starts. The live environment (`Sources/Octopod/OctopodApp.swift`) parses the
+arguments with `BenchmarkOptions.parse` (`Sources/MCUI/Benchmark/BenchmarkOptions.swift`):
+
+- `--benchmark-session <id>`: the conversation to scroll. Without it the run opens the
+  three newest live conversations (not terminal sessions) and the three dearest
+  (`costUSD`), and keeps the one with the most rows held.
+- `--benchmark-seconds <5…300>`: how long it scrolls (20).
+- `--benchmark-screen current|builtin|external`: where the window goes first.
+- `--benchmark-tag <name>`: names the files (`result-<name>.json`); without it, the UTC time.
+- Ids and tags are 1 to 64 of `A-Z a-z 0-9 . _ -`. A bad or unknown `--benchmark-…` flag
+  still runs, only to write a result that names it, and quit.
+
+`AppShell` starts a `BenchmarkRun` (`Sources/MCUI/Benchmark/BenchmarkRun.swift`) when the
+launch asks for one. It talks to the app only through `BenchmarkApp`
+(`Sources/MCUI/Benchmark/BenchmarkApp.swift`; `ShellBenchmarkApp` in the app), which can
+open a conversation, hide and show the sessions list, pin and unpin the sidebar without
+saving it (`SidebarLayout.setPinned(_:saving:)`), and turn the diagnostics' probe on for the
+run without touching the setting. It never sends a message, approves, answers, starts or
+ends a session. Opening a conversation sends what opening it by hand sends (`watchTimeline`
+and the reads that follow).
+
+The run, in order:
+
+1. Waits up to 120 s for a role, an unlocked app (it never measures behind the app lock),
+   the connection and the sessions.
+2. Opens the chosen conversation and waits for its rows (10 s).
+3. Moves the window to the asked screen, centred at its own size (`BenchmarkWindow`), and
+   finds the conversation: the largest scroll view whose content is taller than it shows.
+   If the pointer is on that screen, it moves the window so the pointer rests on the
+   conversation, as a hand on a trackpad does (`pointerOverConversation`).
+4. Measures, phase by phase (`BenchmarkPhase`): `idle` (2 s), `scroll`, `sessionList` (six
+   toggles, 0.8 s apart), `sidebar` (six toggles) and `resize` (three steps of 120 pt
+   narrower, three back, 0.5 s apart). Panels end as they began, and the window goes back
+   to its frame.
+5. Writes the result and quits (`NSApplication.terminate`), also when it stops early: the
+   result's `error` says why.
+
+Scrolling (`ScrollDriver`, `Sources/MCUI/Benchmark/ScrollDriver.swift`) sends real
+`scrollWheel` events to the conversation's `NSScrollView`: `CGEvent`s, continuous, in pixels,
+at the scroll view's centre, about one per frame. `ScrollGesture` shapes them: 1,400 pt/s
+up for 1.2 s, coasting for 0.45 s, a 0.15 s pause, then the same down. The events carry no
+gesture phases: with phases, `NSScrollView` hands the gesture to AppKit's concurrent
+tracking, which then waits for the rest of the gesture from the window server, where an app
+cannot put events. Each event scrolls the clip view at once, as a precise mouse wheel
+does. `distancePt` is how far the content really moved.
+
+What is recorded (`BenchmarkRecorder`, `Sources/MCUI/Benchmark/BenchmarkRecorder.swift`):
+
+- Every frame's gap, from a display link on the window (`BenchmarkFrameClock`), against the
+  screen's own rate. A gap over 1.5 budgets is a frame over budget.
+- The main thread's awake time, from a run-loop observer (`MainThreadBusyMeter`).
+- This process's CPU (`getrusage`, every thread), per second and per phase, in % of one core.
+- Each second, the diagnostics probe's counts (`PerfDiagnostics.onSecond`, called before
+  the probe starts the next second; diagnostics also write `client-perf.log` as usual).
+
+The result (`BenchmarkResult`, `Sources/MCUI/Benchmark/BenchmarkResult.swift`) is sorted,
+indented JSON: `environment` (screen name, built in or not, scale, refresh rate, budget,
+window size, link, pointer over the conversation, app version, macOS), `scroll` (session id,
+rows, events, distance, document height), `summary` (the scroll phase), `phases`,
+`longFramesByPhase` and `perSecond`. Each phase and second has `frames` (`p50Ms`, `p95Ms`,
+`p99Ms`, `longestMs`, `overBudget`, `overBudgetPercent`), `mainBusyMs`, `cpuPercent` and
+`probe` (layouts, minimum-size questions and their times, scrolls, writes, bodies, messages).
+`BenchmarkOutput` writes `result-<tag>.json` and `status-<tag>.txt` (the current phase, then
+`done`) to `~/octopod-loop`, the folder 0700 and the files 0600, opened with `O_NOFOLLOW`.
+
+The loop that installs and runs it on the MacBook is `scripts/laptop-loop.sh`
+(docs/technical/testing.md).
+
 ### Appended text
 
 A growing message comes as `timelineAppend` (spec §8a.7, R25; the client announces

@@ -395,6 +395,41 @@ Each session's broker pid is recorded when the session starts. On exit the scrip
 
 The live checks the owner walks at install time are in `docs/notes/live-checks.md`; what to do before Octopod drives a new CLI version is in `docs/notes/agent-upgrade-checklist.md`.
 
+## The laptop loop: scripts/laptop-loop.sh
+
+`scripts/laptop-loop.sh` measures the laptop client on the owner's MacBook from the Studio.
+It reaches the MacBook only through the ssh host `octopod-macbook` and refuses any other
+(`--host`).
+
+1. Builds `build/Octopod.app` with `scripts/build-app.sh` and `MC_SKIP_CHECK=1` (fast, for
+   loop iterations only; the gate still runs before a merge). `--no-build` reuses the last
+   build; `--no-install` runs what is installed.
+2. Stops at once if Octopod is already running on the MacBook: the owner may be using it,
+   and the loop quits only an Octopod it started itself. Otherwise it copies the app over ssh as a `ditto` zip, keeps the previous app as
+   `~/octopod-loop/Octopod.prev.app`, installs it as `/Applications/Octopod.app` and clears
+   its quarantine.
+3. Starts it with `open -a … --args --octopod-benchmark scroll --benchmark-seconds N
+   --benchmark-screen S --benchmark-tag loop-<time>-<screen>` (and `--benchmark-session`
+   when given), and follows `status-<tag>.txt`. `--sample` takes a 5 s `sample` of Octopod
+   while it scrolls.
+4. Fetches `result-<tag>.json`, the sample and the end of `client-perf.log` into
+   `.build/laptop-loop/`. On every way out (`trap`) it quits the Octopod it started, if the
+   benchmark has not already (`SIGTERM`, then `SIGKILL` after 10 s; no Apple Events, which
+   would ask the owner for Automation access).
+5. Prints each phase's frame times, CPU and main-thread time, and passes or fails the
+   scroll phase against the targets: p95 frame gap within the screen's budget (10% over,
+   for the display clock's jitter), frames over budget under 5%, Octopod's CPU while
+   scrolling under 25%, and at least 1,000 pt really scrolled. The run fails as well when
+   the result has an `error`.
+
+The benchmark itself is described in docs/technical/client-structured-sessions.md ("The
+laptop benchmark"). Its tests are in `Tests/MCUITests/Benchmark/`: the options, the
+statistics and the recorder against a hand-driven clock, the gesture, real scroll events
+moving a scroll view in a test window (`ScreenedTestWindow` reports the main screen, off
+every screen), the window's moves and resizes, the private files, a whole run against a
+pretend app (`BenchmarkRunTests`, every early stop included), and the app's side through
+`ShellRig` (`ShellBenchmarkAppTests`: nothing saved, the probe on only for the run).
+
 ## Soak and terminal parity
 
 Spec §7a row 10: a session that runs for hours with thousands of rows does not slow down and does not grow without bound.

@@ -315,6 +315,22 @@ struct PerfDiagnosticsTests {
         #expect(lines.count == 2)
     }
 
+    /// LOOP1: with no log, the seconds still pass: the benchmark's call gets the probe with
+    /// its counts before each second starts again.
+    @Test(.timeLimit(.minutes(15))) func withoutALogEachSecondStillReachesTheBenchmark() async {
+        let model = AppModel()
+        let seconds = Seconds()
+        var scrolls: [Int] = []
+        let diagnostics = PerfDiagnostics(model: model, makeWriter: { nil }, link: { "remote" }, sleep: { try await seconds.sleep($0) })
+        diagnostics.onSecond = { scrolls.append($0.scrollEvents) }
+        diagnostics.set(on: true)
+        model.probe?.noteScroll()
+        seconds.tick.yield()
+        #expect(await eventually { scrolls == [1] })
+        #expect(model.probe?.scrollEvents == 0)
+        diagnostics.set(on: false)
+    }
+
     @Test func aProjectPageIsNamedSo() {
         let model = AppModel()
         let diagnostics = PerfDiagnostics(model: model, makeWriter: { { _ in } }, link: { "local" })
