@@ -8,3 +8,6 @@ xcuserdata/
 .DS_Store
 .claude/
 .superpowers/
+
+# Coverage counters a test process writes into the working directory.
+*.profraw

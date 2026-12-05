@@ -9,6 +9,8 @@ extension AppModel {
     /// A structured error: routed by its subject and code.
     func applyHostError(_ error: HostError) {
         let subject = error.subject ?? HostErrorSubject()
+        // Text the host wants Touch ID for: signed and sent again, or the chip says why.
+        if proveText(error, subject: subject) { return }
         // Not a failure yet: the return is sent again with a proof.
         if error.code == .presenceRequired, subject.answers(RequestName.returnFromTerminal),
            let sessionId = subject.sessionId, proveReturn(of: sessionId) {

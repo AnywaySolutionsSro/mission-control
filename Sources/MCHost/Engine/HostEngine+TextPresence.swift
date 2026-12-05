@@ -9,18 +9,27 @@ import MCProtocol
 /// follows symbolic links, so a link inside the checkout that leads out counts as out.
 extension HostEngine {
     /// Why such text is refused, before the presence gate's own words.
-    static let textPresenceReason =
-        "This text names a file outside the project or one that holds secrets, or runs a command that changes the agent's settings."
+    static let textPresenceReason = TextPresence.refusalReason
 
     /// Nil when `text` may go to `session` from `client`; otherwise the refusal to answer with.
     /// The Studio's own window needs no proof, and is not checked at all.
-    func textPresenceRefusal(_ text: String, proof: PresenceProof?, session: SessionInfo, client: ClientOutbox?) -> String? {
+    func textPresenceRefusal(
+        _ text: String, proof: PresenceProof?, session: SessionInfo, client: ClientOutbox?
+    ) -> ServerMessage? {
         let connection = client?.presence ?? .local
         guard connection != .local, sessionTextNeedsPresence(text, session: session) else { return nil }
         let statement = PresenceStatement.message(sessionId: session.id, text: text)
         guard let refusal = presence.check(proof, for: statement, from: connection, now: clock()) else { return nil }
         log("host: refused text that needs presence from a remote client: \(refusal)")
-        return Self.textPresenceReason + " " + refusal.message
+        return Self.textRefusal(refusal)
+    }
+
+    /// The answer to text a proof was missing for, or did not fit: without one it is
+    /// `presenceRequired`, so the client asks for Touch ID and sends again whichever rule fired
+    /// here (a link that leads out included); any other refusal is final.
+    static func textRefusal(_ refusal: PresenceGate.Refusal) -> ServerMessage {
+        let message = textPresenceReason + " " + refusal.message
+        return refusal == .missing ? .failure(HostError(.presenceRequired, message: message)) : .error(message)
     }
 
     /// Whether `text` sent to `session` needs a proof: its mentions resolve against the

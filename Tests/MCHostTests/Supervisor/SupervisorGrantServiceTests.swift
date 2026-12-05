@@ -416,6 +416,33 @@ import Testing
         #expect(try ledger.message(id: again.id, projectPath: harness.projectPath)?.started == nil)
     }
 
+    @Test func aProposedMessageWhoseTextNeedsAProofIsSentFromALaptopOnlyWithOne() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, _) = try Self.grantEngine(harness)
+        let started = await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Say hello please", permissionMode: .rules))
+        #expect(started.isStarted)
+        let session = try #require(try harness.store.sessions().first)
+        let ledger = SupervisorStore(store: harness.store)
+        let text = "Read @/etc/hosts and carry on"
+        let message = ThreadMessage(id: UUID(), projectPath: harness.projectPath, role: .supervisor, body: "x", at: harness.clock.now,
+                                    ideaId: nil, action: .replyToSession(sessionId: session.id, text: text))
+        try ledger.insert(message, runId: nil)
+        let key = LaptopKey()
+        func send(_ proof: PresenceProof?) async -> [ServerMessage] {
+            await engine.handle(
+                .sendProposedReply(messageId: message.id, projectPath: harness.projectPath, text: text, proof: proof), client: Self.laptop(key))
+        }
+        // No proof: Touch ID is asked for, and the card is free again.
+        let bare = await send(nil)
+        #expect(bare.contains { if case .failure(let error) = $0 { error.code == .presenceRequired } else { false } }, "\(bare)")
+        #expect(try ledger.message(id: message.id, projectPath: harness.projectPath)?.started == nil)
+        // A proof for other text is refused; the exact text and session go.
+        #expect(await send(try key.proof(.message(sessionId: session.id, text: "Carry on"), at: harness.clock.now)).contains(where: HostEngine.isRefusal))
+        let sent = await send(try key.proof(.message(sessionId: session.id, text: text), at: harness.clock.now))
+        #expect(!sent.contains(where: HostEngine.isRefusal), "\(sent)")
+    }
+
     // MARK: Helpers
 
     static func laptop(_ key: LaptopKey) -> ClientOutbox {

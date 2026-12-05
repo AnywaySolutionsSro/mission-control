@@ -22,6 +22,7 @@ enum PendingInputText {
         case .delivered: "Delivered into the current step"
         case .dropped: "Not delivered: the turn was stopped"
         case .uncertain: "May not have been sent: check the conversation"
+        case .unproven: "Not sent: it needs Touch ID on this Mac"
         case .takingBack: "Taking back…"
         }
     }
@@ -31,7 +32,7 @@ enum PendingInputText {
         case .fresh, .sending: "arrow.up.circle"
         case .queued, .takingBack: "clock"
         case .delivered: "checkmark.circle"
-        case .dropped, .unconfirmed, .uncertain: "exclamationmark.circle"
+        case .dropped, .unconfirmed, .uncertain, .unproven: "exclamationmark.circle"
         }
     }
 
@@ -39,14 +40,14 @@ enum PendingInputText {
     static func action(for chip: PendingChip) -> String? {
         switch chip.phase {
         case .queued: "Take back"
-        case .dropped, .unconfirmed, .uncertain: chip.offersSendAgain ? "Send again" : nil
+        case .dropped, .unconfirmed, .uncertain, .unproven: chip.offersSendAgain ? "Send again" : nil
         case .fresh, .sending, .delivered, .takingBack: nil
         }
     }
 
     /// A phase that wants the user's eye: the message may not be in the turn.
     static func isWarning(_ phase: PendingPhase) -> Bool {
-        phase == .dropped || phase == .unconfirmed || phase == .uncertain
+        phase == .dropped || phase == .unconfirmed || phase == .uncertain || phase == .unproven
     }
 }
 

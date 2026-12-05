@@ -55,7 +55,11 @@ extension HostEngine {
 extension HostEngine {
     static let replyOtherProject = "that session is not in this project"
 
-    func runProposedReply(_ messageId: UUID, projectPath: String, shownText: String, client: ClientOutbox?) async -> [ServerMessage] {
+    /// A laptop's `proof` is for the text as a message to the claimed session
+    /// (`PresenceStatement.message`), needed when that text needs one (`TextPresence`).
+    func runProposedReply(
+        _ messageId: UUID, projectPath: String, shownText: String, proof: PresenceProof? = nil, client: ClientOutbox?
+    ) async -> [ServerMessage] {
         guard let supervisor else { return [.error("supervisor not available")] }
         let claimed: ClaimedReply
         switch await supervisor.claimReply(messageId, projectPath: projectPath, shownText: shownText) {
@@ -66,7 +70,7 @@ extension HostEngine {
             await supervisor.releaseReply(messageId, projectPath: projectPath)
             return [.error(Self.replyOtherProject)]
         }
-        let replies = await handle(.sendText(sessionId: claimed.sessionId, text: claimed.text), client: client)
+        let replies = await handle(.sendText(sessionId: claimed.sessionId, text: claimed.text, proof: proof), client: client)
         if replies.contains(where: Self.isRefusal) {
             await supervisor.releaseReply(messageId, projectPath: projectPath)
         }
