@@ -30,9 +30,8 @@ extension AppModel {
             return true
         }
         let mentions = input.mentions.isEmpty ? nil : input.mentions
-        sendProven(.message(sessionId: sessionId, text: input.text), reason: Self.textReason(input.text), declined: { [weak self] in
-            guard let self else { return }
-            sentInputs = sentInputs.markingUnproven(id, in: sessionId)
+        sendProven(.message(sessionId: sessionId, text: input.text), reason: Self.textReason(input.text), declined: {
+            self.sentInputs = self.sentInputs.markingUnproven(id, in: sessionId)
         }) { proof in
             .sendText(sessionId: sessionId, text: input.text, clientId: id, mentions: mentions, proof: proof)
         }

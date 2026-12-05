@@ -198,6 +198,11 @@ public struct TerminalProver: Sendable {
     public init(prove: @escaping @MainActor @Sendable (String) async -> TerminalProof) {
         self.prove = prove
     }
+
+    /// The prover the app's windows use: it asks `model` for the attach proof.
+    static func proving(with model: AppModel) -> TerminalProver {
+        TerminalProver { [model] in await model.terminalProof(window: $0) }
+    }
 }
 
 /// A real terminal attached to the session's tmux window, or an error state.

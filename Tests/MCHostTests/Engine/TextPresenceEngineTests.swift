@@ -184,4 +184,23 @@ import Testing
         let plain = await start("fix @Sources/main.swift please", nil)
         #expect(plain.count == 1 && plain.allSatisfy { if case .sessionStarted = $0 { true } else { false } }, "\(plain)")
     }
+
+    @Test func aStartWithNoAgentNamedIsProvenAsClaude() async throws {
+        let (h, _) = try await composeHarness()
+        defer { h.cleanup() }
+        let laptop = LaptopKey()
+        let client = remote(laptop)
+        let prompt = "summarise @~/.ssh/config for me"
+        func start(_ proof: PresenceProof?) async -> [ServerMessage] {
+            await h.engine.handle(
+                .startSession(projectPath: h.projectPath, prompt: prompt, permissionMode: .rules, agent: nil, proof: proof),
+                client: client)
+        }
+        #expect(await start(nil) == [Self.required])
+        let codex = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, agent: .codex, prompt: prompt), at: h.clock.now)
+        #expect(await start(codex) == [.error(HostEngine.textPresenceReason + " " + PresenceGate.Refusal.invalid.message)])
+        let proof = try laptop.proof(.startPrompt(projectPath: h.projectPath, mode: .rules, prompt: prompt), at: h.clock.now)
+        let reply = await start(proof)
+        #expect(reply.count == 1 && reply.allSatisfy { if case .sessionStarted = $0 { true } else { false } }, "\(reply)")
+    }
 }

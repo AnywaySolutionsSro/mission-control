@@ -121,6 +121,17 @@ struct BoundPresenceClientTests {
         #expect(AppModel.attachReason("demo-1") == "type into the Studio terminal “demo-1”")
     }
 
+    @Test func theWindowsTerminalProverAsksTheModelForTheAttachProof() async {
+        let signer = FakePresenceSigner()
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.presenceSigner = signer
+        let prover = TerminalProver.proving(with: model)
+        #expect(await prover.prove("login-claude") == .notNeeded)
+        model.apply(hostFeatures: [.boundPresence])
+        guard case .proof = await prover.prove("login-claude") else { Issue.record("no proof"); return }
+        #expect(signer.signed == [.attach(window: "login-claude")])
+    }
+
     static let system = TerminalSystem.fake(variables: ["PATH": "/usr/bin"], executables: ["/opt/homebrew/bin/tmux"])
     static let proof = PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1, 2, 3]))
 
