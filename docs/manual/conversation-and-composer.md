@@ -15,7 +15,7 @@ The **Conversation** view shows the session as a chat: your messages, the agent'
 - **Motion.** New messages, cards, banners, the palette and the `/` and `@` lists arrive with a short spring. Switching sessions cross-fades in under a fifth of a second; holding ⌃⇥ switches at once without flicker, and showing or hiding the session list does not fade. Replies never animate as they stream, and keys you type while something opens are kept. With **Reduce motion** on in System Settings › Accessibility › Display, these become short fades or nothing.
 - **Streaming on the laptop.** A reply appears as the agent writes it, as on the Studio. Over a slow link it arrives in fewer, larger steps; if a step goes missing, the reply is fetched again and the view shows it whole. Typing, switching to a session you already opened, and the palette never wait for the link.
 - **Copying.** Hover a message for **Copy**. Code blocks have their own **Copy**. Text can be selected.
-- **Tables.** A Markdown table in a reply shows as a table: a header row, columns aligned as the agent wrote them, and cells that wrap. A table wider than the conversation scrolls sideways in its own frame. A long table shows its first 20 rows and **Show all N rows**. Above the table, **Copy** copies it as Markdown, and **Open** (or a double-click on the table) opens the full table view. Text in the table can be selected. Links in a table read as text and do not open.
+- **Tables.** A Markdown table in a reply shows as a table: a header row, columns aligned as the agent wrote them, and cells that wrap. A table wider than the conversation scrolls sideways in its own frame. A long table shows its first 20 rows and **Show all N rows**. Above the table, **Copy** copies it as Markdown, and **Open** opens the full table view. Text in the table can be selected. Links in a table read as text and do not open.
 
 ### The full table view
 
@@ -25,7 +25,7 @@ The **Conversation** view shows the session as a chat: your messages, the agent'
 - Click a column's header to sort by it: ascending, then descending, then back to the original order. Numbers sort as numbers.
 - Drag the right edge of a header to make a column wider or narrower.
 - **Filter rows** keeps the rows with a cell that contains the text.
-- Click a cell to select it; ⇧-click selects a block of cells.
+- Click a cell to select it and send the keys to the table; ⇧-click selects a block of cells. Return or ↓ in **Filter rows** also moves to the table.
 - **Copy** offers **Selection** or **All** as **Markdown**, **CSV** or **TSV**. TSV pastes into Numbers or Excel as cells. **All** copies the header and the rows shown. A cell that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) and is not a number gets a leading `'`, so it never runs as a formula where you paste it.
 - A table is kept up to 1,000 rows, 32 columns and 1,000 characters a cell. When rows were left out, the view says how many.
 - **Done** or Escape closes it. The keys are under [Keyboard shortcuts](keyboard-shortcuts.md#table-view).

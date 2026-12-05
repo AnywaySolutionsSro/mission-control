@@ -72,7 +72,9 @@ public enum TableExport {
     }
 
     static func tsvField(_ field: String) -> String {
-        String(field.map { $0 == "\t" || $0.isNewline ? " " : $0 })
+        let flat = String(field.map { $0 == "\t" || $0.isNewline ? " " : $0 })
+        guard flat.contains("\"") else { return flat }
+        return "\"" + flat.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
     /// `field` with a leading `'` when a spreadsheet would read it as a formula.

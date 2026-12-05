@@ -117,6 +117,7 @@ enum MarkdownTableRow {
     static func continues(_ line: Substring) -> Bool {
         !MarkdownLine.isBlank(line) && line.contains("|") && MarkdownLine.fence(line) == nil
             && MarkdownLine.heading(line) == nil && MarkdownLine.quoteContent(line) == nil
+            && MarkdownLine.listItem(line) == nil && !MarkdownLine.isRule(line)
     }
 
     /// `text` with each `\|` made a plain pipe.
