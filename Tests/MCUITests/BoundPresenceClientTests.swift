@@ -213,7 +213,8 @@ struct BoundPresenceClientTests {
             })
             .frame(width: 400, height: 200)
         let controller = NSHostingController(rootView: pane)
-        let window = NSWindow(contentViewController: controller)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = controller
         func settle(_ launches: Int) async {
             for _ in 0..<100 where recorder.commands.count < launches {
                 controller.view.layoutSubtreeIfNeeded()
