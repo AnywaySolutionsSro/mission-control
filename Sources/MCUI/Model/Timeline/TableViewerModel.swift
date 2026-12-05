@@ -40,16 +40,18 @@ public final class TableViewerModel: Identifiable {
     /// The narrowest a column is dragged to.
     public static let minimumWidth: CGFloat = 40
     public static let maximumWidth: CGFloat = 2_000
+    /// Room in a header for its sort arrow.
+    public static let sortRoom: CGFloat = 14
 
     let pasteboard: PasteboardWriter
     let close: @MainActor () -> Void
 
-    public init(table: MarkdownTable, pasteboard: PasteboardWriter = .general, close: @escaping @MainActor () -> Void = {}) {
+    public init(table: MarkdownTable, pasteboard: PasteboardWriter = .general, close: @escaping @MainActor () -> Void) {
         self.table = table
         self.pasteboard = pasteboard
         self.close = close
         order = Array(table.rows.indices)
-        widths = TableColumnLayout(measures: table.fullMeasures, bounds: TableColumnLayout.full).natural
+        widths = TableColumnLayout(measures: table.fullMeasures, bounds: TableColumnLayout.full).natural.map { $0 + Self.sortRoom }
     }
 
     // MARK: Filter and sort
@@ -140,7 +142,7 @@ public final class TableViewerModel: Identifiable {
         case .selectAllCells: selectAll()
         case .copySelection: copy(.tsv, everything: false)
         case .focusSearch: filterRequests += 1
-        case .sortColumn: toggleSort(cursor?.column ?? 0)
+        case .sortColumn: toggleSort(cursor?.column ?? sort?.column ?? 0)
         default: close()
         }
     }

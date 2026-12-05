@@ -105,11 +105,6 @@ enum MarkdownTableRow {
         }
     }
 
-    /// The alignment of a cell of a delimiter row already checked by `isDelimiterRow`.
-    static func alignment(_ cell: String) -> MarkdownTable.Alignment {
-        alignmentCell(cell) ?? .none
-    }
-
     /// True when `lines[index]` and the line after it begin a table: a row with a pipe, then
     /// a delimiter row with as many cells (GFM).
     static func startsTable(_ lines: [Substring], at index: Int) -> Bool {

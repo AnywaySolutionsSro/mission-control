@@ -68,7 +68,7 @@ public struct MarkdownTable: Hashable, Sendable {
         self.droppedRows = droppedRows
         self.droppedColumns = droppedColumns
         inlineMeasures = Self.measure(header: header, rows: rows.prefix(Self.inlineRows))
-        fullMeasures = rows.count <= Self.inlineRows ? inlineMeasures : Self.measure(header: header, rows: rows[...])
+        fullMeasures = rows.count <= Self.inlineRows ? inlineMeasures : Self.measure(header: header, rows: ArraySlice(rows))
     }
 
     /// The same table with `transform` applied to every cell's text (plain text and source
@@ -104,8 +104,7 @@ public struct MarkdownTable: Hashable, Sendable {
     }
 
     static func isWide(_ character: Character) -> Bool {
-        guard let value = character.unicodeScalars.first?.value else { return false }
-        return wideRanges.contains { $0.contains(value) }
+        character.unicodeScalars.prefix(1).contains { scalar in wideRanges.contains { $0.contains(scalar.value) } }
     }
 
     private static let wideRanges: [ClosedRange<UInt32>] = [
@@ -130,7 +129,7 @@ struct MarkdownTableBuilder {
         columns = min(cells.count, MarkdownRenderer.Limits.tableColumns)
         droppedColumns = cells.count - columns
         self.header = cells.prefix(columns).map(Self.cell)
-        alignments = MarkdownTableRow.cells(delimiter).prefix(columns).map(MarkdownTableRow.alignment)
+        alignments = MarkdownTableRow.cells(delimiter).prefix(columns).compactMap(MarkdownTableRow.alignmentCell)
     }
 
     mutating func add(_ line: Substring) {

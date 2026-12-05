@@ -125,6 +125,19 @@ struct MarkdownTableParserTests {
         #expect(long.fullMeasures[0].natural == 18)
     }
 
+    /// A table that arrives in pieces renders, at every step, as the whole renderer does,
+    /// including a paragraph or a list that a table's delimiter row ends.
+    @Test func aStreamedTableRendersAsTheWholeRendererDoes() {
+        let source = "Intro\n| a | b |\n|---|--:|\n| 1 | 2 |\n| 3 | 4 |\n\n- item\n| c |\n| - |\n| 5 |\n\nafter\n"
+        var stream = StreamingMarkdown()
+        var text = ""
+        for char in source {
+            text.append(char)
+            #expect(stream.update(text).blocks == MarkdownRenderer.render(text), "\(text.debugDescription)")
+        }
+        #expect(stream.closedCount > 0)
+    }
+
     @Test func withoutLinksKeepsATableInert() throws {
         let table = try #require(Self.table("| a |\n|---|\n| 1 |"))
         #expect(MarkdownBlock.table(table).withoutLinks == .table(table))

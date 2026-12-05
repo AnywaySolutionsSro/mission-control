@@ -195,18 +195,20 @@ struct TableViewerHeaderCell: View {
 
     var body: some View {
         Button(action: sort) {
-            HStack(alignment: .top, spacing: Metrics.xs) {
-                TableCellView(table: model.table, row: -1, column: column)
-                if let symbol = Self.sortSymbol(model.sort, column: column) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Palette.accent)
-                        .padding(.top, Metrics.sm)
-                        .padding(.trailing, Metrics.sm)
+            TableCellView(table: model.table, row: -1, column: column, tintsHeader: false)
+                .frame(width: max(model.widths[column] - TableViewerModel.sortRoom, 0))
+                .padding(.trailing, TableViewerModel.sortRoom)
+                .overlay(alignment: .topTrailing) {
+                    if let symbol = Self.sortSymbol(model.sort, column: column) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.accent)
+                            .padding(.top, Metrics.sm)
+                            .padding(.trailing, Metrics.sm)
+                    }
                 }
-            }
-            .background(Palette.neutralSoft)
-            .contentShape(Rectangle())
+                .background { Rectangle().fill(Palette.neutralSoft) }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(width: model.widths[column])
@@ -231,11 +233,11 @@ struct TableViewerHeaderCell: View {
         model.toggleSort(column)
     }
 
-    func dragged(_ value: DragGesture.Value) {
+    func dragged(_ value: some DragTranslation) {
         drag(by: value.translation.width)
     }
 
-    func dragEnded(_ value: DragGesture.Value) {
+    func dragEnded(_ value: some DragTranslation) {
         dragStart = nil
     }
 
@@ -261,7 +263,7 @@ struct TableViewerCell: View {
     var body: some View {
         let isCursor = model.cursor == position
         TableCellView(table: model.table, row: model.order[position.row], column: position.column)
-            .background(model.isSelected(position) ? Palette.accentSoft : Color.clear)
+            .background { Rectangle().fill(model.isSelected(position) ? Palette.accentSoft : Color.clear) }
             .overlay { if isCursor { Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5) } }
             .frame(width: model.widths[position.column])
             .contentShape(Rectangle())
@@ -277,3 +279,10 @@ struct TableViewerCell: View {
         model.select(position, extending: extending)
     }
 }
+
+/// What a column's resize drag reads of a drag: its translation.
+protocol DragTranslation {
+    var translation: CGSize { get }
+}
+
+extension DragGesture.Value: DragTranslation {}

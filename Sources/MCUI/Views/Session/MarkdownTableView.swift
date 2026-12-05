@@ -147,6 +147,10 @@ public struct MarkdownTableView: View {
     }
 
     func open() {
+        Self.open(table, with: opener)
+    }
+
+    static func open(_ table: MarkdownTable, with opener: TableOpener?) {
         opener?.open(table)
     }
 
@@ -178,6 +182,8 @@ struct TableCellView: View {
     let row: Int
     let column: Int
     var selectable = false
+    /// Off where the header's own button draws the tint across its sort arrow's room too.
+    var tintsHeader = true
 
     var isHeader: Bool { row < 0 }
     var cell: MarkdownTable.Cell { isHeader ? table.header[column] : table.rows[row][column] }
@@ -194,7 +200,7 @@ struct TableCellView: View {
             .padding(.horizontal, Metrics.sm)
             .padding(.vertical, Metrics.xs + Metrics.xxs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Self.frameAlignment(alignment))
-            .background(isHeader ? Palette.neutralSoft : Color.clear)
+            .background { Rectangle().fill(isHeader && tintsHeader ? Palette.neutralSoft : Color.clear) }
             .overlay(alignment: .bottom) { Rectangle().fill(Palette.stroke).frame(height: 1) }
             .accessibilityLabel(Self.accessibilityLabel(table, row: row, column: column))
             .accessibilityAddTraits(isHeader ? .isHeader : [])
