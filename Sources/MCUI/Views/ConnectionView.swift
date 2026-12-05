@@ -8,14 +8,30 @@ enum ConnectionDescription {
 
         var color: Color {
             switch self {
-            case .good: Palette.positive
-            case .pending: Palette.textTertiary
+            case .good: Palette.success
+            case .pending: Palette.signal
             case .bad: Palette.danger
+            }
+        }
+
+        var soft: Color {
+            switch self {
+            case .good: Palette.successSoft
+            case .pending: Palette.warningSoft
+            case .bad: Palette.dangerSoft
             }
         }
     }
 
     static let maxErrorLength = 60
+
+    /// `Offline — showing cached state from 12:40` (24-hour clock, in `timeZone`).
+    static func offlineLine(since date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let time = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
+        return "Offline — showing cached state from " + time
+    }
 
     static func describe(_ state: ConnectionState) -> (status: String, tone: Tone) {
         switch state {
@@ -31,13 +47,16 @@ enum ConnectionDescription {
     }
 }
 
-/// The host status at the bottom of the sidebar: `studio.local · connected`.
+/// The host status at the bottom of the sidebar: `studio.local · connected`, with the
+/// link's round-trip time and signal bars once a ping has been answered.
 struct ConnectionView: View {
     let state: ConnectionState
     let hostLabel: String
+    var latency: Duration?
 
     var body: some View {
         let description = ConnectionDescription.describe(state)
+        let quality = latency.map(LinkQuality.init(latency:))
         HStack(spacing: Metrics.sm + 2) {
             Circle()
                 .fill(description.tone.color)
@@ -46,42 +65,70 @@ struct ConnectionView: View {
                 Text(verbatim: hostLabel)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
-                Text(verbatim: description.status)
+                Text(verbatim: description.status + (quality.map { " · " + $0.label } ?? ""))
                     .font(Typography.small)
                     .foregroundStyle(Palette.textSecondary)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
+            if let quality {
+                Image(systemName: "cellularbars", variableValue: quality.strength)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(quality.tone.color)
+                    .help("Round trip to the host: " + quality.label)
+            }
         }
         .padding(Metrics.md)
-        .background(Palette.neutralSoft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+        .background(description.tone.soft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
+                .strokeBorder(description.tone.color.opacity(0.25), lineWidth: 1)
+        )
     }
 }
 
 /// A calm banner over the content while the host is unreachable. Nothing is lost:
-/// decisions replay from the cursor when the link returns.
+/// decisions replay from the cursor when the link returns. While it shows a state that is
+/// no longer live (cached, or from before the drop), it says so, and from when.
+///
+/// The window shows it only before the first live link and for a failed one
+/// (`AppModel.showsConnectionBanner`): a drop of a live link gets the quiet
+/// `ReconnectChipView` instead, so a blip moves nothing on screen.
 struct ConnectionBanner: View {
     let state: ConnectionState
     let hostLabel: String
+    var offlineSince: Date?
+    var isShown = true
+    @Environment(\.timeZone) private var timeZone
 
     var body: some View {
-        if state != .connected {
+        if state != .connected, isShown {
             let description = ConnectionDescription.describe(state)
             HStack(spacing: Metrics.sm) {
                 Circle()
                     .fill(description.tone.color)
                     .frame(width: 7, height: 7)
-                Text(verbatim: hostLabel + " · " + description.status)
-                    .font(Typography.bodyEmphasis)
-                    .foregroundStyle(Palette.textPrimary)
-                Text("Decisions sync when the link is back.")
-                    .font(Typography.secondary)
-                    .foregroundStyle(Palette.textSecondary)
+                if let offlineSince {
+                    Text(verbatim: ConnectionDescription.offlineLine(since: offlineSince, timeZone: timeZone))
+                        .font(Typography.bodyEmphasis)
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(verbatim: hostLabel + " · " + description.status)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                } else {
+                    Text(verbatim: hostLabel + " · " + description.status)
+                        .font(Typography.bodyEmphasis)
+                        .foregroundStyle(Palette.textPrimary)
+                    Text("Decisions sync when the link is back.")
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                }
             }
             .lineLimit(1)
             .padding(.horizontal, Metrics.lg)
             .frame(height: Metrics.pillHeight + 4)
-            .mcGlass(in: Capsule())
+            .background(Layers.panel, in: Capsule())
+            .flatLayer(Capsule(), fill: description.tone.soft, stroke: description.tone.color.opacity(0.35))
             .padding(.top, Metrics.md)
         }
     }
@@ -90,8 +137,8 @@ struct ConnectionBanner: View {
 // MARK: - Role picker
 
 /// First launch: how this Mac takes part. The Studio hosts sessions and is the full UI for
-/// them; a laptop connects to the Studio over ssh. Amber stays reserved for "waiting on
-/// you", so the chosen option is marked with a strong rim and a check.
+/// them; a laptop connects to the Studio over ssh. The chosen option takes the accent:
+/// a blue tint, rim and check.
 public struct RoleSetupView: View {
     let shell: AppShell
 
@@ -108,14 +155,14 @@ public struct RoleSetupView: View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 HStack(spacing: Metrics.sm) {
-                    Image(systemName: "scope").font(.system(size: 15, weight: .semibold))
-                    Text("Mission Control").font(Typography.title)
+                    BrandMark().frame(width: 16, height: 16)
+                    Text("Octopod").font(Typography.title)
                 }
                 .foregroundStyle(Palette.textPrimary)
                 Text("How does this Mac take part?")
                     .font(Typography.display)
                     .foregroundStyle(Palette.textPrimary)
-                Text("You can change this later from the Mission Control menu.")
+                Text("You can change this later from the Octopod menu.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -143,8 +190,7 @@ public struct RoleSetupView: View {
         }
         .padding(Metrics.xxl)
         .frame(width: 620)
-        .background(Palette.surface.opacity(0.6), in: panel)
-        .mcGlass(in: panel)
+        .flatLayer(panel)
         .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(isWaiting: false) }
@@ -192,11 +238,11 @@ struct RoleOption: View {
                 HStack {
                     Image(systemName: choice.symbol)
                         .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                        .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
                     Spacer()
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textTertiary)
+                        .foregroundStyle(isSelected ? Palette.accent : Palette.textTertiary)
                 }
                 .frame(height: 26)
                 Text(verbatim: choice.title)
@@ -209,8 +255,8 @@ struct RoleOption: View {
             }
             .padding(Metrics.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(isSelected ? Palette.surfaceHover : Palette.neutralSoft.opacity(0.4), in: tile)
-            .overlay(tile.strokeBorder(isSelected ? Palette.textSecondary : Palette.stroke, lineWidth: isSelected ? 1.5 : 1))
+            .background(isSelected ? Palette.accentSoft : Palette.neutralSoft.opacity(0.4), in: tile)
+            .overlay(tile.strokeBorder(isSelected ? Palette.accent.opacity(0.7) : Palette.stroke, lineWidth: isSelected ? 1.5 : 1))
             .contentShape(tile)
         }
         .buttonStyle(.plain)
@@ -232,7 +278,7 @@ struct StudioFields: View {
             SectionLabel(title: "Control socket on the Studio")
                 .padding(.top, Metrics.xs)
             SetupField(
-                placeholder: "/Users/you/Library/Application Support/MissionControl/control.sock",
+                placeholder: "/Users/you/Library/Application Support/Octopod/control.sock",
                 text: $form.socketPath,
                 mono: true
             )

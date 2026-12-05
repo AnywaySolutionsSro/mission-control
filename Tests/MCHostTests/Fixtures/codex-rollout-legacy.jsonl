@@ -1,0 +1,12 @@
+{"timestamp": "2026-11-28T10:00:00.000Z", "type": "session_meta", "payload": {"id": "thread-1", "session_id": "thread-1", "cwd": "/private/tmp/project", "originator": "codex-tui", "cli_version": "0.172.0", "source": "cli", "model_provider": "openai", "base_instructions": {"text": "You are a coding agent."}}}
+{"timestamp": "2026-11-28T10:00:01.000Z", "type": "event_msg", "payload": {"type": "user_message", "message": "Hello there"}}
+{"timestamp": "2026-11-28T10:00:02.000Z", "type": "event_msg", "payload": {"type": "agent_message", "message": "Hi! How can I help?"}}
+{"timestamp": "2026-11-28T10:00:03.000Z", "type": "event_msg", "payload": {"type": "agent_message", "message": "   "}}
+{"timestamp": "2026-11-28T10:00:04.000Z", "type": "event_msg", "payload": {"type": "user_message"}}
+{"timestamp": "2026-11-28T10:00:05.000Z", "type": "world_state", "payload": {"type": "snapshot"}}
+{"timestamp": "2026-11-28T10:00:06.000Z", "type": "compacted", "payload": {"message": "summary", "retained_context": []}}
+{"timestamp": "2026-11-28T10:00:07.000Z", "type": "configuration_update", "payload": {"type": "x"}}
+{"timestamp": "2026-11-28T10:00:08.000Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t", "reason": "interrupted"}}
+{"timestamp": "2026-11-28T10:00:09.000Z", "type": "future_record", "payload": {"type": "item_completed_v2", "item": {"type": "UserMessage"}}}
+{"timestamp": "2026-11-28T10:00:10.000Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "PlanUpdate", "id": "plan-1", "plan": []}}}
+{"timestamp": "2026-11-28T10:00:11.000Z", "type": "event_msg", "payload": {"type": "user_message", "message": "after a typed item"}}

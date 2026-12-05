@@ -19,7 +19,7 @@ import Testing
             #expect(pending.isEmpty)
             #expect(seq == (try h.store.events(after: 0).last?.0))
 
-            _ = await h.engine.handleHook(h.event(.stop))
+            _ = await h.engine.setStatus(of: "s-1", to: .idle)
             #expect(await recorder.waitFor { $0.count == 2 })
             guard case .event(let liveSeq, .sessionUpdated) = recorder.messages[1] else {
                 Issue.record("expected a live event")
@@ -68,8 +68,8 @@ import Testing
         try await withHarness(eventsKept: 2) { h in
             try h.addSession()
             for _ in 0..<5 {
-                _ = await h.engine.handleHook(h.event(.stop))
-                _ = await h.engine.handleHook(h.event(.stopFailure))
+                _ = await h.engine.setStatus(of: "s-1", to: .idle)
+                _ = await h.engine.setStatus(of: "s-1", to: .errored)
             }
             let first = await h.subscribe()
             #expect(await first.waitFor { !$0.isEmpty })
@@ -78,7 +78,7 @@ import Testing
             #expect(afterFirst.count == 2)
             #expect(afterFirst.last.map { $0.1.isSnapshot } == true)
 
-            _ = await h.engine.handleHook(h.event(.stop))
+            _ = await h.engine.setStatus(of: "s-1", to: .idle)
             let second = await h.subscribe()
             #expect(await second.waitFor { !$0.isEmpty })
             guard case .event(let seq, .snapshot) = try #require(second.messages.first) else {
@@ -134,7 +134,7 @@ import Testing
             try h.addSession()
             let stream = await h.engine.subscribe(from: nil)
             for index in 0...HostEngine.subscriberBuffer {
-                _ = await h.engine.handleHook(h.event(index.isMultiple(of: 2) ? .stop : .stopFailure))
+                _ = await h.engine.setStatus(of: "s-1", to: index.isMultiple(of: 2) ? .idle : .errored)
             }
             #expect(await h.engine.subscriberCount == 0)
             var count = 0
@@ -147,31 +147,12 @@ import Testing
 // MARK: - Store failures fail safe
 
 @Suite struct HostEngineFailureTests {
-    @Test func aDecisionThatCannotBeRecordedGetsNoDecision() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            try h.breakTable("decisions")
-            #expect(await h.engine.handleHook(h.permission(tool: "Read", input: .object([:]))).verdict == nil)
-            #expect(await h.engine.handleHook(h.permission()).verdict == nil)
-        }
-    }
-
-    @Test func aDecisionThatCannotBeAnnouncedGetsNoDecisionAndIsExpired() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            let envelope = h.permission()
-            try h.breakTable("events")
-            #expect(await h.engine.handleHook(envelope).verdict == nil)
-            #expect(try h.store.decision(requestId: envelope.requestId.uuidString)?.status == .expired)
-        }
-    }
-
     @Test func storeFailuresInSessionsAreReported() async throws {
         try await withHarness { h in
             try h.addSession()
             try h.breakUpdates("sessions")
             try h.breakTable("sessions")
-            #expect(await h.engine.handleHook(h.event(.stop)).verdict == nil)
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle) == nil)
             #expect(try h.session()?.status == .working)
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)) == [.error("could not start session")])
             // M2: nothing is started for a session that could not be stored.
@@ -188,7 +169,7 @@ import Testing
             try h.breakTable("events")
             #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)).isEmpty)
             #expect(try h.store.decision(requestId: record.requestId)?.status == .allowed)
-            // The waiting hook still gets the recorded decision.
+            // The agent still gets the recorded decision.
             #expect(await task.value.verdict == .allow)
         }
     }
@@ -199,7 +180,9 @@ import Testing
             let recorder = await h.subscribe()
             let (task, record) = try await pendingRequest(h, recorder)
             try h.breakUpdates("decisions")
-            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)) == [.error("store failure")])
+            // Refused, and still pending: the record goes back to the client that asked.
+            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
+                == [.error("store failure"), .decisionState(record)])
             task.cancel()
             _ = await task.value
         }
@@ -223,32 +206,11 @@ import Testing
         }
     }
 
-    @Test func graceExpiryToleratesAStoreFailure() async throws {
-        try await withHarness(gracePeriod: .milliseconds(30)) { h in
-            try h.addSession()
-            let recorder = await h.subscribe()
-            let (task, _) = try await pendingRequest(h, recorder)
-            try h.breakUpdates("decisions")
-            task.cancel()
-            _ = await task.value
-            try await Task.sleep(for: .milliseconds(150))
-            #expect(try h.store.pendingDecisions().count == 1)
-        }
-    }
-
-    @Test func startReconcileReportsAStoreFailure() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            try h.breakUpdates("sessions")
-            await #expect(throws: StoreError.self) { try await h.engine.start() }
-        }
-    }
-
     @Test func listingSessionsFailingGivesNoDecision() async throws {
         try await withHarness { h in
             try h.addSession()
             try h.store.rawDatabase.execute("DROP TABLE sessions")
-            #expect(await h.engine.handleHook(h.permission()).verdict == nil)
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle) == nil)
             #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "x")) == [.error("store failure")])
         }
     }

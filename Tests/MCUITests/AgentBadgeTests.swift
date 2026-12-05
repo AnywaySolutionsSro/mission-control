@@ -57,27 +57,29 @@ struct AgentBadgeTests {
     }
 
     @Test func badgeStyles() {
-        #expect(AgentBadge.style(for: .claude) == (label: "Claude", symbol: "asterisk"))
-        #expect(AgentBadge.style(for: .codex) == (label: "Codex", symbol: "chevron.left.forwardslash.chevron.right"))
+        #expect(AgentBadge.style(for: .claude) == (label: "Claude", symbol: "asterisk", tone: .violet))
+        #expect(
+            AgentBadge.style(for: .codex)
+                == (label: "Codex", symbol: "chevron.left.forwardslash.chevron.right", tone: .teal)
+        )
         // F7: an agent from a newer host is shown neutrally.
-        #expect(AgentBadge.style(for: .unknown) == (label: "Agent", symbol: "questionmark"))
+        #expect(AgentBadge.style(for: .unknown) == (label: "Agent", symbol: "questionmark", tone: .neutral))
     }
 
-    /// Amber is reserved for waiting; the badge never uses it.
-    @Test func sidebarDotsUseTheSignalOnlyWhileWaiting() {
-        #expect(SidebarSessionRow.dotColor(for: .waitingOnMe) == Palette.signal)
-        #expect(SidebarSessionRow.dotColor(for: .errored) == Palette.danger)
-        #expect(SidebarSessionRow.dotColor(for: .working) == Palette.textSecondary)
-        for status in [SessionStatus.idle, .done, .unknown] {
-            #expect(SidebarSessionRow.dotColor(for: status) == Palette.textTertiary.opacity(0.5))
+    /// Agent badges take identity tints, never a state colour.
+    @Test func badgeTonesAreIdentityOnly() {
+        let states: [ChipTone] = [.signal, .accent, .success, .danger]
+        for agent in [AgentKind.claude, .codex, .unknown] {
+            #expect(!states.contains(AgentBadge.style(for: agent).tone))
         }
     }
 
-    @Test func aSidebarSessionOpensItInTheSessionsArea() {
+    /// The sidebar lists projects only: a project row opens its page, where its sessions are.
+    @Test func aSidebarProjectOpensItsPage() {
         let model = Models.typical()
-        let row = model.sessionRows[2]
-        SidebarSessionRow(model: model, row: row, isSelected: false).open()
-        #expect(model.selection.area == .sessions)
-        #expect(model.selection.sessionId == row.id)
+        let project = model.sidebarProjects[0]
+        ProjectRow(model: model, project: project, isSelected: false, isExpanded: false).open()
+        #expect(model.selection.projectPath == project.id)
+        #expect(model.projectPageSessions == project.sessions)
     }
 }

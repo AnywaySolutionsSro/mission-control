@@ -60,7 +60,8 @@ private func withServer(
 
 /// Waits until `condition` holds, failing after about two seconds.
 private func eventually(_ condition: @Sendable () async -> Bool) async throws {
-    for _ in 0..<200 {
+    // Bounded by polls (at least a minute of sleeping), so a busy machine gets longer.
+    for _ in 0..<6_000 {
         if await condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }
@@ -164,8 +165,13 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
         let path = freshSocketPath()
         try FileManager.default.createDirectory(
             atPath: directory(of: path), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // A socket file left behind by a crashed server: bound, then closed without unlinking.
-        _ = try UnixSocketServer.bindListener(SocketAddress(path: path))
+        // A socket file left behind by a crashed server. It is bound but never listens: a
+        // closed listener still answers while another test's child is being spawned, because
+        // `posix_spawn` holds a copy of every descriptor until the exec is done.
+        let stale = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(stale >= 0)
+        #expect(try SocketAddress(path: path).withSockaddr { Darwin.bind(stale, $0, $1) } == 0)
+        close(stale)
         var info = stat()
         #expect(lstat(path, &info) == 0)
         #expect(info.st_mode & S_IFMT == S_IFSOCK)
@@ -676,6 +682,18 @@ private final class AcceptScript: Sendable {
     @Test func peerCredentialsOfABadDescriptorIsNil() {
         #expect(PeerCredentials.uid(of: -1) == nil)
         #expect(!PeerCredentials.isSameUser(-1))
+        #expect(PeerCredentials.pid(of: -1) == nil)
+    }
+
+    /// Both ends of a socket pair belong to this process: the kernel names it as the peer.
+    @Test func thePeerOfASocketIsNamedByItsProcessAndExecutable() throws {
+        var pair: [Int32] = [0, 0]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { pair.forEach { close($0) } }
+        #expect(PeerCredentials.pid(of: pair[0]) == getpid())
+        let own = try #require(ProcessIdentity.executable(of: getpid()))
+        #expect(own.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: own))
+        #expect(ProcessIdentity.executable(of: Int32.max) == nil)
     }
 
     @Test func peerCredentialsOfASocketPairIsUs() {

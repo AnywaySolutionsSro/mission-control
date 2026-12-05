@@ -8,10 +8,12 @@ private func tempPath() -> String {
     NSTemporaryDirectory() + "mc-store-\(UUID().uuidString).sqlite"
 }
 
+/// Driven like every session this host stores: a session stored without a drive reads back
+/// as structured (`MigrationSequenceTests`), so only a driven one round-trips unchanged.
 private func session(_ id: String = "s1", status: SessionStatus = .working, task: String? = "task") -> SessionInfo {
     SessionInfo(
         id: id, name: "name-\(id)", projectPath: "/p/\(id)", status: status,
-        lastActivity: Date(timeIntervalSince1970: 1_700_000_000.25), task: task
+        lastActivity: Date(timeIntervalSince1970: 1_700_000_000.25), task: task, drive: .structured
     )
 }
 
@@ -208,6 +210,18 @@ private func expectStoreError(_ body: () throws -> Void) {
         #expect(try store.decision(requestId: "r2") == pending)
         #expect(try store.decision(requestId: "none") == nil)
         #expect(try store.pendingDecisions() == [pending])
+    }
+
+    @Test func aPhoneDecisionIsStoredAsDecidedByPhone() throws {
+        let store = try memoryStore()
+        let record = decision()
+        try store.insert(record)
+        let resolved = try store.resolve(id: record.id, verdict: .deny, by: .phone, reason: "from the phone", at: Date())
+        #expect(resolved?.decidedBy == .phone)
+        #expect(try store.decision(requestId: record.requestId)?.decidedBy == .phone)
+        #expect(try store.recentResolved(limit: 5).map(\.decidedBy) == [.phone])
+        let raw = try store.rawDatabase.query("SELECT decided_by FROM decisions") { try $0.optionalText(0) }
+        #expect(raw == ["phone"])
     }
 
     @Test func duplicateRequestIdIsRejected() throws {
@@ -428,7 +442,7 @@ private func expectStoreError(_ body: () throws -> Void) {
             let store = try Store(path: path)
             try store.rawDatabase.execute("PRAGMA user_version = 99")
         }
-        #expect(throws: StoreError.invalid("database schema version 99 is newer than 2")) {
+        #expect(throws: StoreError.invalid("database schema version 99 is newer than \(Migrations.all.count)")) {
             try Store(path: path)
         }
     }

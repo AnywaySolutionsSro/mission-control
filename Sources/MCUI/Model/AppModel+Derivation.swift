@@ -6,7 +6,7 @@ extension AppModel {
     /// - Parameter userInitiated: false when the change came from the host. If it
     ///   removed the card the user was looking at, decision keys settle briefly.
     func rebuild(userInitiated: Bool) {
-        let focusedCard = selectedCard?.id
+        let focusedCard = focusedDecisionId
         sessions.sort(by: Self.sessionOrder)
         pending.sort { $0.createdAt < $1.createdAt }
         let previousRecords = sanitized.mapValues(\.record)
@@ -25,13 +25,17 @@ extension AppModel {
         openedDetails = openedDetails.filter { id in
             pending.contains { $0.id == id && previousRecords[id] == $0 }
         }
+        questionDrafts = questionDrafts.filter { sanitized[$0.key] != nil || inFlight[$0.key] != nil }
+        formDrafts = keptFormDrafts()
         rebuildDecided()
-        if let id = selection.sessionId, rowsById[id] == nil {
+        // A removed session stays selected while its ended conversation is shown.
+        if let id = selection.sessionId, rowsById[id] == nil, endedSessions[id] == nil {
             selection.sessionId = nil
         }
         rebuildFiltered()
+        endOrphanedReviewReply()
         rebuildProjects()
-        if !userInitiated, let focusedCard, !cards.contains(where: { $0.id == focusedCard }), !cards.isEmpty {
+        if !userInitiated, settlesAfterHostChange(from: focusedCard) {
             settleUntil = clock().addingTimeInterval(Self.settleDuration)
         }
     }
@@ -50,19 +54,23 @@ extension AppModel {
             .map { SessionGroup(id: $0.key, name: $0.value[0].projectName, sessions: $0.value) }
             .sorted { $0.name < $1.name }
         clampSelection(previous: previous)
+        rebuildAttention()
     }
 
-    /// Reuses each decided row while its record is unchanged.
+    /// Reuses each decided row while its record is unchanged. The feed lists only what was
+    /// decided without the user (a rule, or the host on expiry); `decided` keeps every record.
     private func rebuildDecided() {
-        decidedRowCache = decided.reduce(into: [:]) { cache, record in
+        let automatic = decided.filter { DecidedRowModel.isAutomatic($0.decidedBy) }
+        decidedRowCache = automatic.reduce(into: [:]) { cache, record in
             let row = decidedRowCache[record.id].flatMap { $0.record == record ? $0.row : nil }
                 ?? DecidedRowModel(record)
             cache[record.id] = (record, row)
         }
-        decidedRows = decided.compactMap { decidedRowCache[$0.id]?.row }
+        decidedRows = automatic.compactMap { decidedRowCache[$0.id]?.row }
     }
 
     func rebuildProjects() {
+        // A question in the conversation waits on the user.
         let waiting = Set(sessions.filter { $0.status == .waitingOnMe }.map(\.projectPath))
         let rowsByProject = Dictionary(grouping: allSessionRows, by: \.projectPath)
         let scanned = projects.map { (CardText.plain($0.name, maxLength: Limits.name), $0.path) }
@@ -81,14 +89,19 @@ extension AppModel {
             ProjectChoiceModel(
                 id: $0.path,
                 name: CardText.plain($0.name, maxLength: Limits.name),
-                path: CardText.plain($0.path, maxLength: Limits.path)
+                path: CardText.plain($0.path, maxLength: Limits.path),
+                hasGit: $0.isGitRepository
             )
         }
     }
 
-    /// Keeps the selected card valid: if it vanished, select the card now at its index.
+    /// Keeps the selected card valid: if its request is gone (decided, withdrawn), select the
+    /// card now at its index. A request still pending but not listed (a search hides it, or
+    /// it was picked on a supervisor's review card) stays selected, and the keys act on no
+    /// card (`selectedCard`): a rebuild never moves the selection to another request.
     private func clampSelection(previous: [UUID]) {
         guard let id = selection.decisionId, !cards.contains(where: { $0.id == id }) else { return }
+        guard !pendingCards.contains(where: { $0.id == id }) else { return }
         guard let oldIndex = previous.firstIndex(of: id), !cards.isEmpty else {
             selection.decisionId = nil
             return
@@ -111,9 +124,12 @@ extension AppModel {
             needsFullView: s.needsFullView,
             hostTruncated: s.unapprovable,
             showsPrompt: s.record.toolName == "Bash",
+            notes: s.notes,
             projectName: project,
             sessionName: name,
             createdAt: s.record.createdAt,
+            question: s.question,
+            decidedOnItsCard: s.record.plan != nil || s.record.form != nil,
             searchKey: [s.headline, s.summary, s.detail.text, project, name].joined(separator: " ").lowercased()
         )
     }

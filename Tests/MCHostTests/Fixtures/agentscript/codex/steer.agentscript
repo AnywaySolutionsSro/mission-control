@@ -1,0 +1,14 @@
+{"comment":"A message sent while a Codex turn runs: turn/start, then turn/steer with the running turn's id, then the turn ends. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"userMessage","id":"item-1","clientId":"${cid}","content":[{"type":"text","text":"go","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"userMessage","id":"item-1","clientId":"${cid}","content":[{"type":"text","text":"go","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"expect":{"method":"turn/steer","params":{"threadId":"${SESSION}","expectedTurnId":"turn-1"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turnId":"turn-1"}}}
+{"send":{"method":"item/started","params":{"item":{"type":"userMessage","id":"item-2","clientId":"${cid}","content":[{"type":"text","text":"also","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"userMessage","id":"item-2","clientId":"${cid}","content":[{"type":"text","text":"also","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"do","threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"ne","threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"done","phase":"final_answer"},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}

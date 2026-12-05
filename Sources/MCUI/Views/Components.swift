@@ -1,39 +1,5 @@
 import SwiftUI
 
-/// How glass surfaces render. Liquid Glass renders blank offscreen, so snapshot
-/// tests switch to `.material`, a translucent material with the same shape.
-public enum GlassRendering: Sendable {
-    case liquid, material
-}
-
-extension EnvironmentValues {
-    @Entry public var glassRendering: GlassRendering = .liquid
-}
-
-/// A Liquid Glass surface in `shape`, or its material stand-in.
-struct GlassSurface<S: InsettableShape>: ViewModifier {
-    @Environment(\.glassRendering) private var rendering
-    let shape: S
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        switch rendering {
-        case .liquid:
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        case .material:
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
-        }
-    }
-}
-
-extension View {
-    func mcGlass(in shape: some InsettableShape, interactive: Bool = false) -> some View {
-        modifier(GlassSurface(shape: shape, interactive: interactive))
-    }
-}
-
 // MARK: - Keycap
 
 /// A small key hint, such as `A` or `⌘N`.
@@ -52,10 +18,11 @@ struct KeyCap: View {
 
 // MARK: - Pill buttons
 
-/// Large pill buttons: `primary` is filled, `outline` is stroked, `quiet` is bare text.
+/// Large pill buttons: `primary` is filled blue, `approve` filled green, `deny` a red tint,
+/// `outline` is stroked, `quiet` is bare text.
 struct PillStyle: ButtonStyle {
-    enum Kind {
-        case primary, outline, quiet
+    enum Kind: CaseIterable {
+        case primary, approve, deny, outline, quiet
     }
 
     let kind: Kind
@@ -75,18 +42,28 @@ struct PillStyle: ButtonStyle {
 
     static func foreground(_ kind: Kind) -> Color {
         switch kind {
-        case .primary: Palette.primaryText
+        case .primary, .approve: Palette.primaryText
+        case .deny: Palette.danger
         case .outline: Palette.textPrimary
         case .quiet: Palette.textSecondary
         }
     }
 
     static func fill(_ kind: Kind) -> Color {
-        kind == .primary ? Palette.primaryFill : .clear
+        switch kind {
+        case .primary: Palette.primaryFill
+        case .approve: Palette.approveFill
+        case .deny: Palette.dangerSoft
+        case .outline, .quiet: .clear
+        }
     }
 
     static func border(_ kind: Kind) -> Color {
-        kind == .outline ? Palette.strokeStrong : .clear
+        switch kind {
+        case .deny: Palette.danger.opacity(0.35)
+        case .outline: Palette.strokeStrong
+        case .primary, .approve, .quiet: .clear
+        }
     }
 }
 
@@ -106,6 +83,7 @@ private struct PillBody<Label: View>: View {
             .background(PillStyle.fill(kind), in: Capsule())
             .overlay(Capsule().strokeBorder(PillStyle.border(kind), lineWidth: 1))
             .opacity(PillStyle.pressedOpacity(isPressed) * PillStyle.enabledOpacity(isEnabled))
+            .scaleEffect(Interaction.pressedScale(isPressed))
             .contentShape(Capsule())
     }
 }
@@ -143,11 +121,17 @@ struct SectionLabel: View {
     }
 }
 
-/// The key legend: `j k move · a approve · d deny · r reply`.
+/// The key legend: `j k move · y approve · a for the session · n deny · r reply`. The keys are the shortcut
+/// catalog's, so the legend names what the router does.
 struct KeyLegend: View {
-    static let entries: [(keys: String, label: String)] = [
-        ("j k", "move"), ("a", "approve"), ("d", "deny"), ("r", "reply"),
+    static let actions: [(intents: [KeyIntent], label: String)] = [
+        ([.moveNext, .movePrevious], "move"), ([.approvalAllow], "approve"),
+        ([.approvalAllowForSession], "for the session"), ([.approvalDeny], "deny"), ([.reply], "reply"),
     ]
+
+    static let entries: [(keys: String, label: String)] = actions.map { action in
+        (action.intents.compactMap(ShortcutCatalog.hint(for:)).joined(separator: " ").lowercased(), action.label)
+    }
 
     var body: some View {
         HStack(spacing: Metrics.md) {
@@ -171,9 +155,37 @@ struct KeyLegend: View {
 struct AreaHeader<Subtitle: View>: View {
     @Bindable var model: AppModel
     let title: String
+    /// One slim line (the Sessions page, SES1): the title and subtitle side by side.
+    var isCompact = false
     @ViewBuilder let subtitle: Subtitle
 
     var body: some View {
+        if isCompact {
+            compact
+        } else {
+            tall
+        }
+    }
+
+    private var compact: some View {
+        HStack(alignment: .center, spacing: Metrics.md) {
+            Text(verbatim: title)
+                .font(Typography.title.weight(.semibold))
+                .foregroundStyle(Palette.textPrimary)
+                .fixedSize()
+            subtitle
+                .font(Typography.secondary)
+                .lineLimit(1)
+            Spacer(minLength: Metrics.md)
+            SearchField(model: model)
+            NewSessionButton(model: model)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var tall: some View {
         HStack(alignment: .top, spacing: Metrics.lg) {
             VStack(alignment: .leading, spacing: Metrics.xs) {
                 Text(verbatim: title)
@@ -183,11 +195,11 @@ struct AreaHeader<Subtitle: View>: View {
                     .font(Typography.bodyEmphasis)
             }
             Spacer(minLength: Metrics.lg)
-            GlassEffectContainer(spacing: Metrics.md) {
-                HStack(spacing: Metrics.md) {
-                    SearchField(model: model)
-                    NewSessionButton(model: model)
-                }
+            HStack(spacing: Metrics.md) {
+                SearchField(model: model)
+                NewSessionButton(model: model)
+                    // Home's column is narrower: the label never wraps.
+                    .fixedSize()
             }
         }
     }
@@ -213,7 +225,8 @@ struct SearchField: View {
         }
         .padding(.horizontal, Metrics.md)
         .frame(width: Metrics.searchWidth, height: Metrics.pillHeight + 4)
-        .mcGlass(in: Capsule())
+        .flatLayer(Capsule())
+        .overlay(Capsule().strokeBorder(Interaction.focusRing(isFocused: focused, rest: .clear), lineWidth: 1.5))
         .onChange(of: model.searchFocusToken, focus)
     }
 
@@ -246,7 +259,8 @@ struct NewSessionButton: View {
             .foregroundStyle(Palette.textPrimary)
             .padding(.horizontal, Metrics.md + 2)
             .frame(height: Metrics.pillHeight + 4)
-            .mcGlass(in: Capsule(), interactive: true)
+            .flatLayer(Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

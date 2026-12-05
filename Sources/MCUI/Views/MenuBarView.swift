@@ -6,10 +6,12 @@ public struct MenuBarView: View {
     static let maxRows = 5
 
     let model: AppModel
+    let lock: AppLock?
     let onOpen: @MainActor () -> Void
 
-    public init(model: AppModel, onOpen: @escaping @MainActor () -> Void) {
+    public init(model: AppModel, lock: AppLock? = nil, onOpen: @escaping @MainActor () -> Void) {
         self.model = model
+        self.lock = lock
         self.onOpen = onOpen
     }
 
@@ -18,16 +20,21 @@ public struct MenuBarView: View {
             HStack {
                 Text(verbatim: model.waitingCount == 0 ? "All clear" : "\(model.waitingCount) waiting on you")
                     .font(Typography.title)
-                    .foregroundStyle(model.waitingCount == 0 ? Palette.textPrimary : Palette.signal)
+                    .foregroundStyle(model.waitingCount == 0 ? Palette.success : Palette.warning)
                 Spacer()
-                if !model.canDecide {
-                    Text("offline · decisions paused")
+                if !model.canDecide || model.isQueueing {
+                    Text(verbatim: model.canDecide ? "offline · sent when reconnected" : "offline · decisions paused")
                         .font(Typography.small)
                         .foregroundStyle(Palette.textTertiary)
                 }
                 ConnectionDot(state: model.connection)
             }
-            if model.pendingCards.isEmpty {
+            if lock?.isLocked == true {
+                // Locked: the count above, but no commands and nothing to approve here.
+                Label("Locked. Open the app to unlock.", systemImage: "lock.fill")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            } else if model.pendingCards.isEmpty {
                 Text("Nothing needs you right now.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
@@ -41,7 +48,7 @@ public struct MenuBarView: View {
             Divider()
             Button(action: onOpen) {
                 HStack {
-                    Text("Open Mission Control")
+                    Text("Open Octopod")
                     Spacer()
                     KeyCap(label: "⌘O")
                 }
@@ -76,12 +83,19 @@ struct MenuBarRow: View {
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                Text(verbatim: card.inlineDetail.text)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if card.inlineDetail.hadHiddenCharacters {
-                    Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                if let question = card.question {
+                    Text(verbatim: question.title)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineLimit(2)
+                } else {
+                    Text(verbatim: card.inlineDetail.text)
+                        .font(Typography.monoSmall)
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if card.inlineDetail.hadHiddenCharacters {
+                        Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                    }
                 }
                 AgeText(model: model, since: card.createdAt, prefix: card.projectName + " · ")
                     .font(Typography.small)
@@ -94,23 +108,39 @@ struct MenuBarRow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var buttons: some View {
+    @ViewBuilder private var buttons: some View {
+        if card.question != nil {
+            // A question is answered in the window, never from here.
+            Button(action: open) { Text("Answer") }
+                .buttonStyle(PillStyle(kind: .primary))
+                .help("Answer the question in Octopod")
+        } else {
+            decisionButtons
+        }
+    }
+
+    private var decisionButtons: some View {
         HStack(spacing: Metrics.xs + 2) {
             Button(action: deny) { Image(systemName: "xmark") }
-                .buttonStyle(PillStyle(kind: .outline))
+                .buttonStyle(PillStyle(kind: .deny))
                 .help("Deny")
                 .disabled(!model.canDecide)
             if card.canApproveInline {
                 Button(action: approve) { Image(systemName: "checkmark") }
-                    .buttonStyle(PillStyle(kind: .primary))
+                    .buttonStyle(PillStyle(kind: .approve))
                     .help("Approve")
                     .disabled(!model.canDecide)
             } else {
                 Button(action: open) { Text("Open") }
                     .buttonStyle(PillStyle(kind: .primary))
-                    .help("Review the full command in Mission Control")
+                    .help(Self.openHelp(card))
             }
         }
+    }
+
+    /// A plan or a form is reviewed on its own card; anything else needs its full command seen.
+    static func openHelp(_ card: DecisionCardModel) -> String {
+        card.decidedOnItsCard ? "Review it in Octopod" : "Review the full command in Octopod"
     }
 
     func approve() {

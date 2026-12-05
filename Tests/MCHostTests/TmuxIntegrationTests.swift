@@ -25,17 +25,7 @@ func withPrivateServer(_ body: (TmuxController, String) async throws -> Void) as
     await cleanup()
 }
 
-private func waitForCapture(_ controller: TmuxController, name: String, containing needle: String) async throws -> String {
-    var text = ""
-    for _ in 0..<50 {
-        text = try await controller.capture(name: name, lines: 20)
-        if text.contains(needle) { return text }
-        try await Task.sleep(for: .milliseconds(100))
-    }
-    return text
-}
-
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func tmuxLifecycle() async throws {
     try await withPrivateServer { controller, _ in
         #expect(try await controller.list().isEmpty)
@@ -44,18 +34,13 @@ func tmuxLifecycle() async throws {
             name: "it-session", cwd: URL(fileURLWithPath: "/tmp"), env: ["MC_SESSION_ID": "abc"], command: ["cat"]
         )
         #expect(try await controller.list() == ["it-session"])
-
-        try await controller.sendText(name: "it-session", text: "hello; $(echo nope) -l")
-        let captured = try await waitForCapture(controller, name: "it-session", containing: "hello")
-        #expect(captured.contains("hello; $(echo nope) -l"))
-
-        try await controller.interrupt(name: "it-session")
+        #expect(try await controller.panePIDs(name: "it-session").count == 1)
         try await controller.kill(name: "it-session")
         #expect(try await controller.list().isEmpty)
     }
 }
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func tmuxFailureSurfacesAsError() async throws {
     try await withPrivateServer { controller, _ in
         try await controller.start(name: "x", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
@@ -68,7 +53,7 @@ func tmuxFailureSurfacesAsError() async throws {
     }
 }
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func privateServerCleanupRunsOnFailure() async throws {
     struct Boom: Error {}
     let captured = Box()

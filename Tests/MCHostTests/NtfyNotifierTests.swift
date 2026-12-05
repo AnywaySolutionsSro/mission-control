@@ -128,7 +128,7 @@ private func makeConfig(
         let request = poster.posted.first
         #expect(poster.posted.count == 1)
         #expect(request?.url.absoluteString == "https://ntfy.example.com/\(topic)")
-        #expect(request?.headers == ["Title": "Mission Control"])
+        #expect(request?.headers == ["Title": "Octopod"])
         #expect(request.map { String(decoding: $0.body, as: UTF8.self) } == "Approve needed")
         #expect(log.lines.isEmpty)
     }
@@ -254,10 +254,10 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         StubProtocol.handler = { request in
             (HTTPURLResponse(url: request.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!, Data())
         }
-        let status = try await poster().post(url, body: Data("hello".utf8), headers: ["Title": "Mission Control"])
+        let status = try await poster().post(url, body: Data("hello".utf8), headers: ["Title": "Octopod"])
         #expect(status == 202)
         #expect(StubProtocol.seen?.httpMethod == "POST")
-        #expect(StubProtocol.seen?.value(forHTTPHeaderField: "Title") == "Mission Control")
+        #expect(StubProtocol.seen?.value(forHTTPHeaderField: "Title") == "Octopod")
     }
 
     @Test func nonHTTPResponseThrows() async {

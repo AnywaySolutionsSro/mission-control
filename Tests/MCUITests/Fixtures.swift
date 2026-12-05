@@ -113,8 +113,8 @@ enum Fixtures {
         ),
         resolved(
             decision(13, session: "s-21c9", headline: "Delete build cache",
-                     detail: "rm -rf .build", reason: "you denied it", age: 400),
-            .denied
+                     detail: "rm -rf .build", reason: "deleting is never allowed", age: 400),
+            .denied, by: .rule("no-delete")
         ),
     ]
 
@@ -149,5 +149,9 @@ final class SentMessages {
 
     func record(_ message: ClientMessage) {
         all.append(message)
+    }
+
+    func clear() {
+        all.removeAll()
     }
 }

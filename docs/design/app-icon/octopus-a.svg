@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AI Mission Control app icon, variation A: a front-facing cyber-octopus whose eight
+     tentacles are circuit traces (straight runs, 45-degree bends, a pad at each end).
+     1024x1024 canvas, 824-point plate on the macOS icon grid. Flat: no gloss, no glass. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#22262D" stroke-width="4"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="534,540 534,770 556,792 556,850"/>
+    <polyline points="584,540 584,680 634,730 634,830"/>
+    <polyline points="636,530 636,600 716,680 716,800"/>
+    <polyline points="680,480 800,600 800,740"/>
+    <polyline points="490,540 490,770 468,792 468,850"/>
+    <polyline points="440,540 440,680 390,730 390,830"/>
+    <polyline points="388,530 388,600 308,680 308,800"/>
+    <polyline points="344,480 224,600 224,740"/>
+  </g>
+  <g fill="#121519" stroke="#6AA6FF" stroke-width="16">
+    <circle cx="556" cy="850" r="22"/><circle cx="468" cy="850" r="22"/>
+    <circle cx="634" cy="830" r="22"/><circle cx="390" cy="830" r="22"/>
+    <circle cx="716" cy="800" r="22"/><circle cx="308" cy="800" r="22"/>
+    <circle cx="800" cy="740" r="22"/><circle cx="224" cy="740" r="22"/>
+  </g>
+  <path d="M352,572 C286,500 290,226 512,214 C734,226 738,500 672,572 C620,556 404,556 352,572 Z"
+        fill="#2B3038" stroke="#3A414C" stroke-width="6"/>
+  <rect x="342" y="392" width="340" height="92" rx="46" fill="#0A0C10"/>
+  <circle cx="440" cy="438" r="28" fill="#6AA6FF"/>
+  <circle cx="584" cy="438" r="28" fill="#6AA6FF"/>
+  <circle cx="448" cy="430" r="9" fill="#BFD8FF"/>
+  <circle cx="592" cy="430" r="9" fill="#BFD8FF"/>
+</svg>

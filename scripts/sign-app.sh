@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Re-signs an already built (ad hoc) Mission Control.app with a Developer ID, inside out:
+# Re-signs an already built (ad hoc) Octopod.app with a Developer ID, inside out:
 # Sparkle's XPC services, Autoupdate and Updater.app, each framework, the helper
 # executables, the main executable, then the bundle. Hardened runtime and a secure
 # timestamp throughout. Pure shell plus Apple tools: it never builds or runs project code,
 # which is why the release workflow may run it next to the signing secrets.
 #
-#   scripts/sign-app.sh "build/Mission Control.app"
+#   scripts/sign-app.sh "build/Octopod.app"
 #
 # Inputs:
 #   MC_SIGN_IDENTITY   the codesign identity, e.g. "Developer ID Application: … (TEAMID)".
@@ -13,7 +13,7 @@
 #   MC_SIGN_KEYCHAIN   optional keychain file holding the identity (CI: the temporary keychain)
 #   APPLE_TEAM_ID      optional; if set, every signature must carry this team
 #   MC_ENTITLEMENTS    the entitlements file for the main executable and the bundle, or "none".
-#                      Default: Resources/MissionControl.entitlements when it exists. The release
+#                      Default: Resources/Octopod.entitlements when it exists. The release
 #                      workflow passes the file from the TAGGED commit (an app input), while this
 #                      script itself always comes from main.
 set -euo pipefail
@@ -22,8 +22,8 @@ set +x
 cd "$(dirname "$0")/.."
 
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
-readonly MAIN_EXECUTABLE="MissionControl"
-readonly DEFAULT_ENTITLEMENTS="Resources/MissionControl.entitlements"
+readonly MAIN_EXECUTABLE="Octopod"
+readonly DEFAULT_ENTITLEMENTS="Resources/Octopod.entitlements"
 readonly HELPER_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 
 log() { printf 'sign-app: %s\n' "$*"; }
@@ -147,7 +147,7 @@ verify() {
 }
 
 main() {
-    [[ $# -eq 1 ]] || fail "usage: sign-app.sh <path to Mission Control.app>"
+    [[ $# -eq 1 ]] || fail "usage: sign-app.sh <path to Octopod.app>"
     local app="${1%/}"
     check_inputs
     check_bundle "$app"

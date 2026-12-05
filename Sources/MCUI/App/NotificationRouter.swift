@@ -27,14 +27,24 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     public static let approveAction = "APPROVE"
     public static let denyAction = "DENY"
     public static let openAction = "OPEN"
-    static let title = "Mission Control"
+    static let title = "Octopod"
     static let thread = "decisions"
 
-    private let center: (any UserNotificationCentering)?
-    private let model: AppModel
+    let center: (any UserNotificationCentering)?
+    let model: AppModel
     private let isAppActive: @MainActor () -> Bool
-    private let onOpen: @MainActor () -> Void
-    private let log: @MainActor (String) -> Void
+    let onOpen: @MainActor () -> Void
+    private let isEnabled: @MainActor () -> Bool
+    /// Whether the user wants notifications of this kind (Settings → Notifications).
+    let kindEnabled: @MainActor (AttentionKind) -> Bool
+    /// At most one notification per session and kind every two minutes (not approvals).
+    var coalescer = AttentionCoalescer()
+    let log: @MainActor (String) -> Void
+    /// Urgent suggestions' switch and ledger (Settings › Supervisor); the shell gives the
+    /// stored one, so their limits hold across launches.
+    public var suggestionNotices = SuggestionNoticeSettings(preferences: nil)
+    /// Where a notification's logo is written before the system takes it.
+    var logoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Octopod-notification-logos")
 
     /// `center` is nil where notifications are unavailable (an unbundled executable).
     public init(
@@ -42,8 +52,12 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         model: AppModel,
         isAppActive: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor () -> Void,
+        isEnabled: @escaping @MainActor () -> Bool = { true },
+        kindEnabled: @escaping @MainActor (AttentionKind) -> Bool = { _ in true },
         log: @escaping @MainActor (String) -> Void = AppLog.notice
     ) {
+        self.isEnabled = isEnabled
+        self.kindEnabled = kindEnabled
         self.center = center
         self.model = model
         self.isAppActive = isAppActive
@@ -65,6 +79,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
             actions: [UNNotificationAction(identifier: openAction, title: "Open", options: [.foreground])],
             intentIdentifiers: []
         ),
+        attentionCategoryDefinition,
     ]
 
     /// Becomes the center's delegate, registers the categories and asks for permission.
@@ -72,6 +87,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         guard let center else { return }
         center.delegate = self
         center.setNotificationCategories(Self.categories)
+        observeAttention()
         do {
             _ = try await center.requestAuthorization(options: [.alert, .sound])
         } catch {
@@ -79,23 +95,38 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         }
     }
 
-    /// False while the user is already looking at the inbox.
+    /// False when the user turned notifications off in Settings, or is already looking at
+    /// the inbox.
     public var shouldPost: Bool {
-        !(isAppActive() && model.selection.area == .inbox)
+        isEnabled() && !(isAppActive() && model.selection.area == .inbox)
     }
 
     /// Called for every message from the host, after the model has applied it.
     public func handle(_ message: ServerMessage) async {
+        if case .housekeepingResult(let result) = message {
+            await postAutomaticCleanup(result)
+        }
+        if case .suggestions(let items, _, _) = message {
+            await postUrgentSuggestions(items)
+        }
         guard let center, case .event(_, let event) = message else { return }
         switch event {
-        case .decisionCreated(let record) where shouldPost:
+        case .decisionCreated(let record) where shouldPost && kindEnabled(.approval):
             do {
-                try await center.add(Self.request(for: record))
+                try await center.add(withLogo(Self.request(for: record), sessionId: record.sessionId))
             } catch {
                 log("notifications: posting failed")
             }
         case .decisionResolved(let record):
             center.removeDeliveredNotifications(withIdentifiers: [record.id.uuidString])
+        case .clientConnected(let device) where isEnabled():
+            // Posted whatever area is selected. (Frontmost with the inbox shown, the banner is
+            // held back like any other and the in-app toast says the same.)
+            do {
+                try await center.add(Self.request(for: device))
+            } catch {
+                log("notifications: posting failed")
+            }
         default:
             break
         }
@@ -113,13 +144,69 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         return UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil)
     }
 
+    static let devicesThread = "devices"
+    static let housekeepingThread = "housekeeping"
+    static let suggestionsThread = "suggestions"
+    static let suggestionPrefix = "suggestion."
+
+    /// Only urgent suggestions notify (a security macOS update, the disk under half the
+    /// low-disk threshold): at most once per item and once per kind a day, and never while
+    /// notifications or this kind of them are off (`SuggestionNoticeSettings`).
+    func postUrgentSuggestions(_ items: [Suggestion]) async {
+        guard let center, isEnabled() else { return }
+        for item in suggestionNotices.admit(items) {
+            do {
+                try await center.add(Self.request(for: item))
+            } catch {
+                log("notifications: posting failed")
+            }
+        }
+    }
+
+    static func request(for item: Suggestion) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = CardText.plain(item.title, maxLength: AppModel.Limits.headline)
+        content.threadIdentifier = suggestionsThread
+        content.categoryIdentifier = reviewCategory
+        content.sound = .default
+        return UNNotificationRequest(identifier: suggestionPrefix + item.id, content: content, trigger: nil)
+    }
+
+    /// A scheduled run that removed something is told, quietly: its one-line summary as a
+    /// passive notification, with no sound and nothing to answer. A run that removed
+    /// nothing, and a clean-up the user clicked, are not.
+    func postAutomaticCleanup(_ result: HousekeepingResult) async {
+        guard let center, result.automatic, isEnabled(), let body = HousekeepingSummary.sentence(result) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = Self.title
+        content.body = body
+        content.threadIdentifier = Self.housekeepingThread
+        content.interruptionLevel = .passive
+        do {
+            try await center.add(UNNotificationRequest(identifier: "housekeeping", content: content, trigger: nil))
+        } catch {
+            log("notifications: posting failed")
+        }
+    }
+
+    static func request(for device: ClientDevice) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = AppModel.newDeviceMessage(device)
+        content.threadIdentifier = devicesThread
+        content.sound = .default
+        return UNNotificationRequest(identifier: "device-" + device.id, content: content, trigger: nil)
+    }
+
     /// The command to show in full on the body's second line when Approve may be offered;
     /// nil means Open only. Only a Bash command qualifies, and only when it reads exactly as
     /// it will run: no hidden characters, short enough never to be cut, and unchanged by
     /// sanitizing. Other tools (MCP, Write, Edit, …) carry input the notification cannot
-    /// show, so they are always reviewed in the window.
+    /// show, so they are always reviewed in the window. So is a command with notes (in the
+    /// background, a timeout, the sandbox off): the notification does not show them.
     static func approvableCommand(_ record: DecisionRecord) -> String? {
-        guard record.toolName == "Bash", !record.detailTruncated else { return nil }
+        guard record.toolName == "Bash", !record.detailTruncated, record.notes.isEmpty else { return nil }
         let revealed = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
         let line = CardText.plain(record.detail, maxLength: AppModel.Limits.inlineDetail)
         guard !record.detail.isEmpty, !revealed.hadHiddenCharacters, !revealed.truncated,
@@ -132,6 +219,16 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// while connected). When that is not possible, or for Open and a click on the
     /// notification, the window opens on the card instead.
     public func respond(action: String, identifier: String) {
+        if let attentionId = Self.attentionId(identifier) {
+            openAttention(attentionId, action: action)
+            return
+        }
+        if identifier.hasPrefix(Self.suggestionPrefix) {
+            guard action != UNNotificationDismissActionIdentifier else { return }
+            model.showSuggestion(String(identifier.dropFirst(Self.suggestionPrefix.count)))
+            onOpen()
+            return
+        }
         guard action != UNNotificationDismissActionIdentifier, let id = UUID(uuidString: identifier) else { return }
         let record = model.canDecide ? model.pending.first(where: { $0.id == id }) : nil
         if let record, action == Self.approveAction, Self.approvableCommand(record) != nil {

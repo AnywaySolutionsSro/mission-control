@@ -23,10 +23,18 @@ public enum TextSanitizer {
     private static let bytesPerCharacter = 4
 
     /// For headlines and notifications. Drops complete escape sequences and every
-    /// hidden scalar (see `ScalarFilter`), turns whitespace runs into one space and
-    /// trims the ends. Malformed or unterminated sequences lose only their introducer.
+    /// hidden scalar and every scalar past a per-base limit (see `ScalarFilter`), turns
+    /// whitespace runs into one space, trims the ends, and replaces each Character over its
+    /// bound (`maxScalarsPerCharacter`) with U+FFFD. Malformed or unterminated sequences lose only their introducer.
     public static func plain(_ s: String, maxLength: Int) -> String {
+        plainResult(s, maxLength: maxLength).text
+    }
+
+    /// `plain`, with whether a limit changed what the input meant to show
+    /// (`SanitizedText.capped`), from the same pass.
+    public static func plainResult(_ s: String, maxLength: Int) -> SanitizedText {
         var output = String.UnicodeScalarView()
+        var capped = false
         var filter = ScalarFilter()
         var pendingSpace = false
         let scalars = s.unicodeScalars
@@ -43,33 +51,40 @@ public enum TextSanitizer {
                 pendingSpace = !output.isEmpty
             case .hidden:
                 continue
+            case .excess:
+                capped = true
             case .visible:
                 if pendingSpace { output.append(" ") }
                 pendingSpace = false
                 output.append(scalar)
             }
         }
-        return fit(String(output), maxLength: maxLength).text
+        let bound = bounded(String(output), replacement: { _ in replacementCharacter })
+        let fitted = fit(bound.text, maxLength: maxLength)
+        return SanitizedText(text: fitted.text, capped: capped || bound.changed, truncated: fitted.truncated)
     }
 
     /// For commands, paths and diffs on decision cards. Drops and consumes nothing:
-    /// ESC becomes `␛`, newline `␤`, tab `␉`, and every other hidden scalar
-    /// `\u{XXXX}` (uppercase hex, at least four digits). Spaces stay as they are.
+    /// ESC becomes `␛`, newline `␤`, tab `␉`, and every other hidden scalar, every scalar
+    /// past a per-base limit, and every scalar of a Character over its bound
+    /// (`maxScalarsPerCharacter`), `\u{XXXX}` (uppercase hex, at least four digits).
+    /// Spaces stay as they are.
     public static func reveal(_ s: String, maxLength: Int) -> RevealedText {
         var output = ""
         var filter = ScalarFilter()
         var hadHidden = false
         for scalar in s.unicodeScalars {
             let kind = filter.classify(scalar)
-            if kind == .hidden || (kind == .whitespace && ScalarFilter.isInvisible(scalar)) {
+            if kind == .hidden || kind == .excess || (kind == .whitespace && ScalarFilter.isInvisible(scalar)) {
                 output += token(for: scalar)
                 hadHidden = true
             } else {
                 output.unicodeScalars.append(scalar)
             }
         }
-        let fitted = fit(output, maxLength: maxLength)
-        return RevealedText(text: fitted.text, hadHiddenCharacters: hadHidden, truncated: fitted.truncated)
+        let bound = bounded(output, replacement: { $0.unicodeScalars.map(token(for:)).joined() })
+        let fitted = fit(bound.text, maxLength: maxLength)
+        return RevealedText(text: fitted.text, hadHiddenCharacters: hadHidden || bound.changed, truncated: fitted.truncated)
     }
 
     private static func token(for scalar: Unicode.Scalar) -> String {

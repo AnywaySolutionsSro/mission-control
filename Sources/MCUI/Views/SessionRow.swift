@@ -1,21 +1,31 @@
 import MCProtocol
 import SwiftUI
 
-/// A row on the sessions board.
+/// A session in a list: a flat card of its own (a hairline, a faint fill), the selected one
+/// tinted blue with an accent bar on its leading edge. Under a project header the project's
+/// badge is left out (`showsProject`).
 struct SessionRow: View {
     let model: AppModel
     let row: SessionRowModel
     let isSelected: Bool
+    var showsProject = true
+    @State private var isHovered = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
         Button(action: select) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    if showsProject {
+                        ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
+                    }
                     Text(verbatim: row.name)
-                        .font(Typography.monoSmall.weight(.semibold))
+                        .font(SessionNameStyle.font(row, mono: Typography.monoSmall, text: Typography.secondary).weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
                     AgentBadge(agent: row.agent)
+                    PermissionBadge(mode: row.permissionMode)
+                    BySupervisorChip(model: model, sessionId: row.id)
                     Spacer(minLength: Metrics.sm)
                     AgeText(model: model, since: row.lastActivity)
                         .font(Typography.numeric)
@@ -27,21 +37,45 @@ struct SessionRow: View {
                         .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 }
-                StatusChip(status: row.status)
+                StatusChip(row: row)
             }
             .padding(Metrics.md)
+            .padding(.leading, isSelected ? 2 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected ? Palette.surfaceHover : .clear,
-                in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-                    .strokeBorder(isSelected ? Palette.strokeStrong : .clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
+            .background(Self.fill(isSelected: isSelected, isHovered: isHovered), in: shape)
+            .overlay(shape.strokeBorder(Self.stroke(isSelected: isSelected), lineWidth: 1))
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(Palette.accent)
+                    .frame(width: 3)
+                    .padding(.vertical, Metrics.md)
+                    .padding(.leading, 3)
+                    .opacity(isSelected ? 1 : 0)
+            }
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .onHover(perform: hover)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu(menuItems: menu)
+    }
+
+    func menu() -> SessionContextMenu {
+        SessionContextMenu(model: model, sessionId: row.id)
+    }
+
+    /// The card's fill: blue when selected, a touch brighter under the pointer.
+    static func fill(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected { return Palette.accentSoft }
+        return isHovered ? Palette.neutralSoft : Layers.panel
+    }
+
+    static func stroke(isSelected: Bool) -> Color {
+        isSelected ? Palette.accent.opacity(0.45) : Palette.stroke
+    }
+
+    func hover(_ inside: Bool) {
+        isHovered = inside
     }
 
     func select() {
@@ -60,6 +94,7 @@ struct SessionTile: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     Text(verbatim: row.projectName)
                         .font(Typography.bodyEmphasis)
                         .foregroundStyle(Palette.textPrimary)
@@ -68,11 +103,11 @@ struct SessionTile: View {
                         .font(Typography.numeric)
                         .foregroundStyle(Palette.textTertiary)
                 }
-                Text(verbatim: row.task.isEmpty ? row.name : row.task)
+                Text(verbatim: row.title ?? (row.task.isEmpty ? row.name : row.task))
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
                 HStack(spacing: Metrics.xs + 2) {
-                    StatusChip(status: row.status)
+                    StatusChip(row: row)
                     AgentBadge(agent: row.agent)
                 }
             }

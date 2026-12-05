@@ -1,0 +1,14 @@
+{
+  "oauthAccount": {"emailAddress": "someone@example.com", "accessToken": "FAKEOAUTHTOKEN"},
+  "userID": "FAKEUSERID0123456789",
+  "mcpServers": {
+    "notes": {"command": "/opt/tools/notes-mcp", "env": {"NOTES_KEY": "FAKENOTESKEY"}}
+  },
+  "projects": {
+    "__PROJECT__": {
+      "hasTrustDialogAccepted": true,
+      "history": ["FAKEHISTORYLINE"],
+      "mcpServers": {"local-db": {"command": "db-mcp", "args": ["postgres://u:FAKEDBPASS@localhost/db"]}}
+    }
+  }
+}

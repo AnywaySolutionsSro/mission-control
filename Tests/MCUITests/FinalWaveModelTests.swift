@@ -18,17 +18,19 @@ struct FinalWaveModelTests {
         return model
     }
 
-    private func record(_ n: Int, detail: String, tool: String = "Bash", truncated: Bool = false, ruleReason: String? = nil) -> DecisionRecord {
+    private func record(
+        _ n: Int, detail: String, tool: String = "Bash", truncated: Bool = false, ruleReason: String? = nil, notes: [String] = []
+    ) -> DecisionRecord {
         let base = Fixtures.decision(n, session: "s-7f3a", tool: tool, headline: "h\(n)", detail: detail, age: Double(100 - n))
         return DecisionRecord(
             id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName,
             headline: base.headline, detail: base.detail, status: base.status, decidedBy: nil, reason: nil,
-            createdAt: base.createdAt, decidedAt: nil, ruleReason: ruleReason, detailTruncated: truncated
+            createdAt: base.createdAt, decidedAt: nil, ruleReason: ruleReason, detailTruncated: truncated, notes: notes
         )
     }
 
     private var sentVerdicts: [Verdict] {
-        sent.all.compactMap { if case .decide(_, let verdict, _) = $0 { verdict } else { nil } }
+        sent.all.compactMap { if case .decide(_, let verdict, _, _, _, _, _) = $0 { verdict } else { nil } }
     }
 
     // MARK: F1
@@ -44,7 +46,7 @@ struct FinalWaveModelTests {
         #expect(!card.canApproveInline)
 
         model.approveSelected()
-        #expect(model.handle(KeyInput(key: "a", modifiers: [])))
+        #expect(!model.handle(KeyInput(key: "y", modifiers: [])))
         model.decide(id: card.id, verdict: .allow)
         #expect(sentVerdicts.isEmpty)
         #expect(model.pending.count == 1)
@@ -84,6 +86,29 @@ struct FinalWaveModelTests {
         // Deny is always possible.
         model.decide(id: card.id, verdict: .deny)
         #expect(sentVerdicts == [.deny])
+    }
+
+    @Test func notesAreShownApartAndNeverApprovedUnseen() throws {
+        let model = makeModel(pending: [
+            record(1, detail: "make", notes: ["in background", "timeout 600 s"]),
+            record(2, detail: "make", notes: ["sand\u{202E}box", "in background"]),
+            record(3, detail: "make", notes: Array(repeating: "in background", count: 9)),
+            record(4, detail: "make", notes: [""]),
+        ])
+        let cards = Dictionary(uniqueKeysWithValues: model.cards.map { ($0.headline, $0) })
+        let shown = try #require(cards["h1"])
+        #expect(shown.notes == ["in background", "timeout 600 s"])
+        #expect(shown.detail.text == "make")
+        // On the card, where the notes are drawn, it can be approved; in the menu bar, where
+        // they are not, it cannot.
+        #expect(model.canApprove(shown))
+        #expect(!shown.canApproveInline)
+        // Notes that cannot be shown exactly as sent: none are shown, and nothing is approved.
+        for headline in ["h2", "h3", "h4"] {
+            let card = try #require(cards[headline])
+            #expect(card.notes.isEmpty, "\(headline)")
+            #expect(!model.canApprove(card) && !card.canApproveInline, "\(headline)")
+        }
     }
 
     @Test func aShortVisibleCommandIsApprovableAtOnce() throws {

@@ -93,9 +93,13 @@ public final class SSHChannel: ByteChannel {
         host: HostAddress,
         socketPath: String,
         launcher: any ProcessLauncher,
+        options: SSHOptions = .standalone,
+        identity: SSHIdentity? = nil,
         diagnosticsGrace: Duration = .seconds(1)
     ) throws {
-        let arguments = try SSHCommand.arguments(host: host, socketPath: socketPath)
+        // `identity` is a shorthand for options that carry it.
+        let arguments = try SSHCommand.arguments(
+            host: host, socketPath: socketPath, options: identity.map(options.with) ?? options)
         let process = try launcher.launch(executable: SSHCommand.executable, arguments: arguments)
         stderr = StderrCollector(fd: process.errorFD)
         self.diagnosticsGrace = diagnosticsGrace
@@ -114,8 +118,10 @@ public final class SSHChannel: ByteChannel {
         core.lines()
     }
 
+    public var bytesReceived: Int64 { core.bytesReceived }
+
     public func write(_ data: Data) async throws {
-        try core.write(data)
+        try await core.write(data)
     }
 
     public func close() async {

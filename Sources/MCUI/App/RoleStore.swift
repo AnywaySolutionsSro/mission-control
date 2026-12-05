@@ -39,7 +39,7 @@ public struct ClientConfig: Codable, Equatable, Sendable {
               let at = address.value.firstIndex(of: "@")
         else { return nil }
         let user = address.value[..<at]
-        return "/Users/\(user)/Library/Application Support/MissionControl/control.sock"
+        return "/Users/\(user)/Library/Application Support/Octopod/control.sock"
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -64,7 +64,7 @@ public struct RoleStore: @unchecked Sendable {
     static let clientKey = "MissionControl.clientConfig"
 
     // UserDefaults is documented thread-safe.
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -85,6 +85,11 @@ public struct RoleStore: @unchecked Sendable {
         } else {
             defaults.removeObject(forKey: Self.clientKey)
         }
+    }
+
+    /// The app preferences, kept in the same defaults.
+    public var preferences: AppPreferences {
+        AppPreferences(defaults: defaults)
     }
 
     /// Forgets the role, so the next launch shows the role picker again.

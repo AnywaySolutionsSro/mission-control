@@ -123,7 +123,6 @@ struct FixRound1Tests {
         rig.appEvents.post(name: NSApplication.willTerminateNotification, object: nil)
         // Synchronously: the app exits as soon as the notification returns.
         #expect(!FileManager.default.fileExists(atPath: rig.root.paths.controlSocket.path))
-        #expect(!FileManager.default.fileExists(atPath: rig.root.paths.hookSocket.path))
         await shell.shutdown()
     }
 

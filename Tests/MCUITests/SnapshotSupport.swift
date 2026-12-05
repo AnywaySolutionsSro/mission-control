@@ -66,17 +66,46 @@ func renderPNG(_ controller: NSViewController, size: CGSize) -> Data? {
     return rep.representation(using: .png, properties: [:])
 }
 
-/// Renders `view` in dark and light appearance and compares it with the
-/// reference images in `__Snapshots__/` (see `SnapshotPolicy`).
+/// Runs `body` with SwiftUI, AppKit and Core Animation animations off, so a control that
+/// animates into its state (a switch knob sliding on, a fade, an expanding sidebar) is drawn
+/// where it ends and never captured mid-flight, however busy the machine is.
+@MainActor
+func withoutAnimations<Result>(_ body: () -> Result) -> Result {
+    NSAnimationContext.beginGrouping()
+    NSAnimationContext.current.duration = 0
+    NSAnimationContext.current.allowsImplicitAnimation = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer {
+        CATransaction.commit()
+        NSAnimationContext.endGrouping()
+    }
+    return body()
+}
+
+/// Runs `body` inside its own autorelease pool.
 ///
-/// Liquid Glass renders blank offscreen, so glass surfaces use the material
-/// fallback unless `glass` is `.liquid`.
+/// An AppKit text field (a `TextField`'s value or placeholder) can draw its text a pixel or
+/// two off its baseline when other views were drawn on the main thread earlier in the same
+/// autorelease pool. The main run loop drains its pool once per turn, and in a whole-target
+/// run one turn holds many tests' main-actor work, so that earlier drawing is often another
+/// test's. Every later render in the pool drew the text in the same wrong place (ten in a
+/// row; `CATransaction.flush()` between them changed nothing), while the first render in a
+/// fresh pool drew it right, every time. So each snapshot render starts its own pool.
+@MainActor
+func inFreshPool<Result>(_ body: () -> Result) -> Result {
+    autoreleasepool { body() }
+}
+
+/// Renders `view` in dark and light appearance and compares it with the
+/// reference images in `__Snapshots__/` (see `SnapshotPolicy`). Every render is settled:
+/// animations are off (`withoutAnimations`), and it runs in a fresh autorelease pool
+/// (`inFreshPool`).
 @MainActor
 func assertAppearances(
     of view: some View,
     size: CGSize,
     named name: String,
-    glass: GlassRendering = .material,
     appearances: [NSAppearance.Name] = [.darkAqua, .aqua],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
@@ -84,19 +113,36 @@ func assertAppearances(
     line: UInt = #line,
     column: UInt = #column
 ) {
+    // A real window on screen changes how AppKit aligns text in offscreen views: a text
+    // field's placeholder moves by a pixel. Such a window is put away for the render and
+    // brought back as it was. Test windows are left alone (`RealWindows.putAway`).
+    let restoreWindows = RealWindows.putAway()
+    defer { restoreWindows() }
     let compare = SnapshotPolicy.shouldCompare()
+    // The views drawn stay alive until the caller's pool drains, as before the fresh pools:
+    // a view that leaves runs its `onDisappear` (the memory list then closes its subscription
+    // and forgets its notes), and the next render of the same model would draw that instead.
+    var drawn: [NSViewController] = []
+    defer { drawn.forEach { _ = Unmanaged.passRetained($0).autorelease() } }
     for appearance in appearances {
         let root = view
-            .environment(\.glassRendering, glass)
             .environment(\.terminalLauncher, .inert)
             .environment(\.terminalSurface, .preview)
             .environment(\.terminalSystem, .fake())
             .frame(width: size.width, height: size.height)
-        let controller = NSHostingController(rootView: root)
-        controller.view.appearance = NSAppearance(named: appearance)
+            .transaction { transaction in
+                transaction.disablesAnimations = true
+                transaction.animation = nil
+            }
+        func makeController() -> NSViewController {
+            let controller = NSHostingController(rootView: root)
+            controller.view.appearance = NSAppearance(named: appearance)
+            drawn.append(controller)
+            return controller
+        }
         let suffix = appearance == .darkAqua ? "dark" : "light"
         guard compare else {
-            let png = renderPNG(controller, size: size)
+            let png = inFreshPool { withoutAnimations { renderPNG(makeController(), size: size) } }
             #expect(png != nil, "\(name)-\(suffix) did not render")
             if let png, let directory = SnapshotPolicy.outputDirectory {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -105,16 +151,45 @@ func assertAppearances(
             }
             continue
         }
-        assertSnapshot(
-            of: controller,
-            as: .image(perceptualPrecision: 0.98, size: size),
-            named: name + "-" + suffix,
-            fileID: fileID,
-            file: filePath,
-            testName: testName,
-            line: line,
-            column: column
-        )
+        // Built, laid out, drawn and compared in a fresh autorelease pool, so what an earlier
+        // test drew on the main thread in the same run-loop turn cannot move a text field's
+        // text (`inFreshPool`). A mismatch is reported the first time.
+        let problem = inFreshPool {
+            withoutAnimations {
+                verifySnapshot(
+                    of: makeController(), as: .image(perceptualPrecision: 0.98, size: size),
+                    named: name + "-" + suffix, file: filePath, testName: testName, line: line)
+            }
+        }
+        if let problem {
+            Issue.record(
+                Comment(rawValue: problem),
+                sourceLocation: SourceLocation(
+                    fileID: String(describing: fileID), filePath: String(describing: filePath), line: Int(line),
+                    column: Int(column)))
+        }
+    }
+}
+
+/// The app's visible windows, hidden while a snapshot renders.
+///
+/// Test windows (`TestWindow`) are not touched. They never show on a screen, and one may belong
+/// to a window test suspended between its steps: ordering it out and back would take its key
+/// status away and give it back, and SwiftUI then moves its keyboard. A snapshot cannot take the
+/// window turn instead (`WindowTurn`): it renders synchronously on the main actor, and waiting
+/// there for the turn would stop the very window test that has to finish to give it back.
+@MainActor
+enum RealWindows {
+    /// Orders every visible window that is not a test window out and returns what puts them
+    /// back, key window last.
+    static func putAway() -> @MainActor () -> Void {
+        let visible = NSApplication.shared.windows.filter { $0.isVisible && !($0 is TestWindow) }
+        let key = visible.first(where: \.isKeyWindow)
+        visible.forEach { $0.orderOut(nil) }
+        return {
+            for window in visible where window !== key { window.orderFront(nil) }
+            key?.makeKeyAndOrderFront(nil)
+        }
     }
 }
 
@@ -134,6 +209,8 @@ struct Canvas<Content: View>: View {
 @MainActor
 enum Models {
     static func typical(connection: ConnectionState = .connected) -> AppModel {
+        // Cards measure their text where they are drawn, so a snapshot never shows "Checking…".
+        _ = CardLayoutStore.measureForTests()
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.apply(connection)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))

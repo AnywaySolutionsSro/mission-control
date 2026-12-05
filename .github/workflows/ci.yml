@@ -61,7 +61,7 @@ jobs:
   build-and-test:
     name: build-and-test
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,6 +91,8 @@ jobs:
       - name: swift test (no coverage)
         env:
           MC_SNAPSHOT_OUT: ${{ runner.temp }}/snapshots
+          # A slower macOS VM: motion tests skip their frame-exact parts (testing.md, "Slow CI runner").
+          MC_SLOW_RUNNER: "1"
         run: swift test --parallel
 
       - name: Upload rendered snapshots

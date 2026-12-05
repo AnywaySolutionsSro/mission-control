@@ -1,0 +1,15 @@
+
+not json at all
+{"type":"user",
+["type","user"]
+{"type": "user", "uuid": "u-1", "message": {"content": "no timestamp"}}
+{"type": "user", "timestamp": "2026-11-28T10:00:01.000Z", "message": {"content": "no uuid"}}
+{"type": "user", "uuid": "u-2", "timestamp": "yesterday", "message": {"content": "bad timestamp"}}
+{"type": "user", "uuid": "u-3", "timestamp": "2026-11-28T10:00:02.000Z", "message": "not an object"}
+{"type": "assistant", "uuid": 42, "timestamp": "2026-11-28T10:00:03.000Z", "message": {"content": []}}
+{"type": "assistant", "uuid": "a-1", "timestamp": "2026-11-28T10:00:04.000Z", "message": {"content": 7}}
+{"type": "assistant", "uuid": "a-2", "timestamp": "2026-11-28T10:00:05.000Z", "message": {"content": [5, {"type": "text", "text": 9}, {"type": "tool_use", "id": "bad id with spaces", "name": "Bash"}, {"type": "tool_use", "id": "toolu_noname"}, {"type": "unknown_block"}]}}
+{"type": "user", "uuid": "u-4", "timestamp": "2026-11-28T10:00:06.000Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_never_called", "content": "orphan"}]}}
+{"type": 3, "uuid": "u-5", "timestamp": "2026-11-28T10:00:07.000Z", "message": {"content": "type is a number"}}
+{"uuid": "u-6", "timestamp": "2026-11-28T10:00:08.000Z", "message": {"content": "no type"}}
+{"type": "user", "uuid": "u-7", "timestamp": "2026-11-28T10:00:09.000Z", "message": {"content": "Valid after the junk"}}

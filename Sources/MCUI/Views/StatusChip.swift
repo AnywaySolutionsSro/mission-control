@@ -1,23 +1,32 @@
 import MCProtocol
 import SwiftUI
 
-/// Chip colours. `signal` is only ever used for "waiting on you".
-enum ChipTone {
-    case signal, neutral, danger
+/// Chip colours, one per meaning. `signal` (amber) is only ever "waiting on you";
+/// `violet` and `teal` only name an agent.
+enum ChipTone: CaseIterable {
+    case signal, accent, success, danger, neutral, violet, teal
 
     var foreground: Color {
         switch self {
-        case .signal: Palette.signal
-        case .neutral: Palette.textSecondary
+        case .signal: Palette.warning
+        case .accent: Palette.accent
+        case .success: Palette.success
         case .danger: Palette.danger
+        case .neutral: Palette.textSecondary
+        case .violet: Palette.violet
+        case .teal: Palette.teal
         }
     }
 
     var background: Color {
         switch self {
         case .signal: Palette.signalSoft
-        case .neutral: Palette.neutralSoft
+        case .accent: Palette.accentSoft
+        case .success: Palette.successSoft
         case .danger: Palette.dangerSoft
+        case .neutral: Palette.neutralSoft
+        case .violet: Palette.violetSoft
+        case .teal: Palette.tealSoft
         }
     }
 }
@@ -47,8 +56,8 @@ struct Chip: View {
     }
 }
 
-/// Which agent runs a session, always shown next to it: a monochrome glyph and label in a
-/// quiet tone (never the signal colour).
+/// Which agent runs a session, always shown next to it: a glyph and label in the agent's
+/// identity tint (Claude violet, Codex teal), never a state colour.
 struct AgentBadge: View {
     let agent: AgentKind
 
@@ -60,39 +69,69 @@ struct AgentBadge: View {
             Text(verbatim: style.label)
                 .font(Typography.small.weight(.medium))
         }
-        .foregroundStyle(Palette.textSecondary)
+        .foregroundStyle(style.tone.foreground)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Palette.neutralSoft, in: Capsule())
+        .background(style.tone.background, in: Capsule())
         .fixedSize()
         .help(style.label + " session")
     }
 
-    static func style(for agent: AgentKind) -> (label: String, symbol: String) {
+    /// The agent's name inside a sentence: "Claude", "Codex", or "the agent".
+    static func name(for agent: AgentKind) -> String {
+        agent == .unknown ? "the agent" : style(for: agent).label
+    }
+
+    /// The agent's name opening a sentence: "Claude", "Codex", or "The agent".
+    static func subject(for agent: AgentKind) -> String {
+        agent == .unknown ? "The agent" : style(for: agent).label
+    }
+
+    static func style(for agent: AgentKind) -> (label: String, symbol: String, tone: ChipTone) {
         switch agent {
-        case .claude: ("Claude", "asterisk")
-        case .codex: ("Codex", "chevron.left.forwardslash.chevron.right")
-        case .unknown: ("Agent", "questionmark")
+        case .claude: ("Claude", "asterisk", .violet)
+        case .codex: ("Codex", "chevron.left.forwardslash.chevron.right", .teal)
+        case .unknown: ("Agent", "questionmark", .neutral)
         }
     }
 }
 
-/// A session's status: quiet, except amber for "waiting on you".
+/// A session's status: blue while working, amber while it waits on you, red when it
+/// failed, green when done, quiet when idle (also when idle with background work, which
+/// says so: the agent continues by itself, nothing waits on you).
 struct StatusChip: View {
     let status: SessionStatus
+    /// Tasks running in the background of an idle session; 0 otherwise.
+    var background = 0
+
+    init(status: SessionStatus, background: Int = 0) {
+        self.status = status
+        self.background = background
+    }
+
+    init(row: SessionRowModel) {
+        self.init(status: row.status, background: row.showsBackground ? row.backgroundTasks.count : 0)
+    }
 
     var body: some View {
-        let style = Self.style(for: status)
+        let style = Self.style(for: status, background: background)
         Chip(text: style.label, tone: style.tone, symbol: style.symbol)
+    }
+
+    /// The background variant only for an idle session with something running.
+    static func style(for status: SessionStatus, background: Int) -> (label: String, tone: ChipTone, symbol: String?) {
+        guard status == .idle, background > 0 else { return style(for: status) }
+        return ("\(background) in background", .neutral, "ellipsis")
     }
 
     static func style(for status: SessionStatus) -> (label: String, tone: ChipTone, symbol: String?) {
         switch status {
         case .waitingOnMe: ("waiting on you", .signal, nil)
-        case .working: ("working", .neutral, "waveform")
+        case .working: ("working", .accent, "waveform")
         case .idle: ("idle", .neutral, nil)
-        case .done: ("done", .neutral, "checkmark")
+        case .done: ("done", .success, "checkmark")
         case .errored: ("errored", .danger, "exclamationmark")
+        case .interrupted: ("interrupted", .signal, "arrow.counterclockwise")
         case .unknown: ("unknown", .neutral, nil)
         }
     }

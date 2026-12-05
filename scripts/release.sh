@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turns a Developer ID signed build/Mission Control.app (scripts/sign-app.sh) into a
+# Turns a Developer ID signed build/Octopod.app (scripts/sign-app.sh) into a
 # release: notarise, staple, zip, Sparkle-sign, write appcast.xml and SHA256SUMS, and
 # publish them as a GitHub Release. The release workflow (.github/workflows/release.yml)
 # runs exactly these commands, and you can run them on your own Mac too. Pure shell plus
@@ -52,7 +52,7 @@
 #   SPARKLE_DIST           optional extracted Sparkle release (bin/sign_update, Sparkle.framework);
 #                          otherwise the pinned release is downloaded and its SHA-256 checked
 #   MC_GIT_DIR             repository for previous-tag/descends-from (default: this checkout)
-#   MC_RELEASE_REPO        owner/name, default AnywaySolutionsSro/mission-control
+#   MC_RELEASE_REPO        owner/name, default AnywaySolutionsSro/octopod
 #   MC_AUTO_PUBLISH        publish: "true" publishes the draft; anything else leaves it a draft
 #                          for a person to check and publish (the first signed release)
 #   MC_EXPECTED_SHA        publish: the full commit SHA that was built; the tag must still
@@ -67,12 +67,12 @@ umask 077
 readonly CALLER_DIR="$PWD"
 cd "$(dirname "$0")/.."
 
-readonly APP="build/Mission Control.app"
+readonly APP="build/Octopod.app"
 readonly OUT_DIR="build/release"
 readonly DRY_RUN_MARKER="$OUT_DIR/.dry-run"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
 readonly MIN_SYSTEM_VERSION="26.0"
-readonly REPO="${MC_RELEASE_REPO:-AnywaySolutionsSro/mission-control}"
+readonly REPO="${MC_RELEASE_REPO:-AnywaySolutionsSro/octopod}"
 readonly SPARKLE_VERSION="2.10.1"
 readonly SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 readonly GIT_DIR_PATH="${MC_GIT_DIR:-.}"
@@ -354,7 +354,7 @@ is_mach_o() {
 # had (for example without XPCServices), so whatever the build produced, the shipped
 # framework is the hash-verified release.
 cmd_pin_sparkle() {
-    [[ $# -eq 1 ]] || fail "usage: release.sh pin-sparkle <path to Mission Control.app>"
+    [[ $# -eq 1 ]] || fail "usage: release.sh pin-sparkle <path to Octopod.app>"
     local framework="${1%/}/Contents/Frameworks/Sparkle.framework"
     if [[ ! -e "$framework" ]]; then
         log "no Sparkle.framework in the bundle, nothing to pin"
@@ -487,9 +487,9 @@ write_appcast() {
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
     <channel>
-        <title>Mission Control</title>
+        <title>Octopod</title>
         <link>$base</link>
-        <description>Mission Control releases</description>
+        <description>Octopod releases</description>
         <language>en</language>
         <item>
             <title>Version $MC_VERSION</title>
@@ -498,7 +498,7 @@ write_appcast() {
             <sparkle:shortVersionString>$MC_VERSION</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>$MIN_SYSTEM_VERSION</sparkle:minimumSystemVersion>
             <sparkle:fullReleaseNotesLink>$base/releases/tag/$tag</sparkle:fullReleaseNotesLink>
-            <description sparkle:format="plain-text">Mission Control $MC_VERSION. Release notes: $base/releases/tag/$tag</description>
+            <description sparkle:format="plain-text">Octopod $MC_VERSION. Release notes: $base/releases/tag/$tag</description>
             <enclosure url="$base/releases/download/$tag/$archive_name" length="$length" type="application/octet-stream" sparkle:edSignature="$signature"/>
         </item>
     </channel>
@@ -517,7 +517,7 @@ cmd_package() {
 
     rm -rf "$OUT_DIR"
     mkdir -p "$OUT_DIR"
-    local archive_name="MissionControl-$MC_VERSION.zip"
+    local archive_name="Octopod-$MC_VERSION.zip"
     local archive="$OUT_DIR/$archive_name"
     ditto -c -k --sequesterRsrc --keepParent "$APP" "$archive"
 
@@ -558,19 +558,19 @@ cmd_verify() {
     log "verified $OUT_DIR: checksums, length, URL, and the archive's and appcast's Ed25519 signatures"
 }
 
-# The single MissionControl-<version>.zip in build/release/.
+# The single Octopod-<version>.zip in build/release/.
 release_archive() {
     local found=() file
-    for file in "$OUT_DIR"/MissionControl-*.zip; do
+    for file in "$OUT_DIR"/Octopod-*.zip; do
         if [[ -f "$file" ]]; then found+=("$file"); fi
     done
-    [[ ${#found[@]} -eq 1 ]] || fail "expected exactly one MissionControl-*.zip in $OUT_DIR"
+    [[ ${#found[@]} -eq 1 ]] || fail "expected exactly one Octopod-*.zip in $OUT_DIR"
     [[ "$(archive_version "${found[0]##*/}")" =~ $VERSION_RE ]] || fail "unexpected archive name ${found[0]##*/}"
     printf '%s' "${found[0]}"
 }
 
 archive_version() {
-    local name="${1#MissionControl-}"
+    local name="${1#Octopod-}"
     printf '%s' "${name%.zip}"
 }
 
@@ -602,7 +602,7 @@ cmd_publish() {
     [[ "${MC_EXPECTED_SHA:-}" =~ $SHA_RE ]] || fail "MC_EXPECTED_SHA must be the full commit SHA that was built"
     [[ ! -e "$DRY_RUN_MARKER" ]] || fail "$OUT_DIR was packaged as a dry run, refusing to publish"
     [[ "$REPO" =~ $REPO_RE ]] || fail "MC_RELEASE_REPO '$REPO' is not owner/name"
-    local archive="$OUT_DIR/MissionControl-$version.zip" file
+    local archive="$OUT_DIR/Octopod-$version.zip" file
     for file in "$archive" "$OUT_DIR/appcast.xml" "$OUT_DIR/SHA256SUMS"; do
         [[ -f "$file" ]] || fail "$file not found, run release.sh package first"
     done
@@ -623,8 +623,8 @@ publish_assets() {
         # Draft first, then publish: releases/latest (and so every installed app) only ever
         # sees a release whose assets are all uploaded.
         gh release create "$tag" --repo "$REPO" --verify-tag --draft \
-            --title "Mission Control $version" \
-            --notes "Mission Control $version. Install: download MissionControl-$version.zip, unzip, move Mission Control to /Applications and open it. Installed copies update themselves." \
+            --title "Octopod $version" \
+            --notes "Octopod $version. Install: download Octopod-$version.zip, unzip, move Octopod to /Applications and open it. Installed copies update themselves." \
             "$@"
         ;;
     true)

@@ -30,6 +30,7 @@ struct ViewActionTests {
         let first = model.cards[0]
         DecisionCard(model: model, card: first, isSelected: true, isReplying: false, canDecide: true).deny()
         #expect(sent.all == [
+            .watchTimeline(sessionId: "s-21c9", after: nil),
             .decide(id: second.id, verdict: .allow, message: nil),
             .decide(id: first.id, verdict: .deny, message: nil),
         ])
@@ -68,40 +69,67 @@ struct ViewActionTests {
         #expect(model.selection.sessionId == row.id)
         SessionTile(model: model, row: model.sessionRows[0]).open()
         #expect(model.selection.sessionId == model.sessionRows[0].id)
-        SidebarItem(model: model, area: .decided, count: 0, isSelected: false).select()
+        SidebarItem(model: model, area: .decided, count: 0, isSelected: false, isExpanded: false).select()
         #expect(model.selection.area == .decided)
         ProjectChoice(model: model, project: model.projectChoices[0], isSelected: false).choose()
         #expect(model.newSessionProjectPath == model.projectChoices[0].id)
+        #expect(model.newSessionStep == .permissions)
     }
 
     @Test func focusHelpersAreSafeOutsideAWindow() {
         let model = makeModel()
         SearchField(model: model).focus()
-        ReplyField(model: model).focus()
-        NewSessionSheet(model: model).focusPrompt()
+        ReplyField(model: model, agent: .claude).focus()
         RootView(model: model, terminalHost: nil).focusKeyboard()
+        RootView(model: model, terminalHost: nil).composerChanged()
+        model.beginNewSession()
+        RootView(model: model, terminalHost: nil).composerChanged()
     }
 
     /// Outside a window no field is focused, so each reports "not editing".
     @Test func textFieldsReportFocus() {
         let model = makeModel()
-        let session = model.sessionRows[0]
-        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+        for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)
         }
         SearchField(model: model).reportFocus()
-        ReplyField(model: model).reportFocus()
-        SessionDetail(model: model, session: session, host: nil).reportFocus()
-        NewSessionSheet(model: model).reportFocus()
+        ReplyField(model: model, agent: .claude).reportFocus()
+        model.promptFocusChanged(false)
         #expect(!model.isEditingText)
-        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+        for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)
         }
         SearchField(model: model).endEditing()
-        ReplyField(model: model).endEditing()
-        SessionDetail(model: model, session: session, host: nil).endEditing()
+        ReplyField(model: model, agent: .claude).endEditing()
         NewSessionSheet(model: model).endEditing()
         #expect(!model.isEditingText)
+    }
+
+    @Test func anUndoToastShowsItsButton() {
+        let model = makeModel()
+        var undone = false
+        model.showUndoToast("Idea dismissed", commit: {}, undo: { undone = true })
+        let host = NSHostingView(rootView: ToastView(model: model))
+        host.frame = CGRect(x: 0, y: 0, width: 480, height: 80)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width > 0)
+        // Typing in a field: the button stays, without its ⌘Z.
+        model.setEditing(.search, true)
+        let typing = NSHostingView(rootView: ToastView(model: model))
+        typing.frame = CGRect(x: 0, y: 0, width: 480, height: 80)
+        typing.layoutSubtreeIfNeeded()
+        #expect(typing.fittingSize.width > 0)
+        model.undoToast()
+        #expect(undone)
+    }
+
+    @Test func theReplyPlaceholderNamesTheSessionsAgent() {
+        #expect(ReplyField.placeholder(for: .claude) == "Tell Claude what to do instead")
+        #expect(ReplyField.placeholder(for: .codex) == "Tell Codex what to do instead")
+        #expect(ReplyField.placeholder(for: .unknown) == "Tell the agent what to do instead")
+        let model = makeModel()
+        #expect(model.agent(ofSession: "s-none") == .unknown)
+        #expect(model.agent(ofSession: Fixtures.sessions[0].id) == Fixtures.sessions[0].agent)
     }
 
     @Test func terminalErrorMessages() {
@@ -123,13 +151,70 @@ struct ViewActionTests {
         #expect(PillStyle.enabledOpacity(false) < PillStyle.enabledOpacity(true))
     }
 
+    /// Approve is green, deny a red tint, primary blue; bare kinds draw no fill.
+    @Test func pillKindsCarryTheirMeaning() {
+        #expect(PillStyle.fill(.primary) == Palette.primaryFill)
+        #expect(PillStyle.fill(.approve) == Palette.approveFill)
+        #expect(PillStyle.fill(.deny) == Palette.dangerSoft)
+        #expect(PillStyle.fill(.outline) == .clear)
+        #expect(PillStyle.fill(.quiet) == .clear)
+        #expect(PillStyle.foreground(.primary) == Palette.primaryText)
+        #expect(PillStyle.foreground(.approve) == Palette.primaryText)
+        #expect(PillStyle.foreground(.deny) == Palette.danger)
+        #expect(PillStyle.foreground(.outline) == Palette.textPrimary)
+        #expect(PillStyle.foreground(.quiet) == Palette.textSecondary)
+        #expect(PillStyle.border(.deny) == Palette.danger.opacity(0.35))
+        #expect(PillStyle.border(.outline) == Palette.strokeStrong)
+        for kind in [PillStyle.Kind.primary, .approve, .quiet] {
+            #expect(PillStyle.border(kind) == .clear)
+        }
+    }
+
     @Test func statusChipStyles() {
         #expect(StatusChip.style(for: .waitingOnMe).tone == .signal)
-        #expect(StatusChip.style(for: .working).label == "working")
-        #expect(StatusChip.style(for: .idle).symbol == nil)
-        #expect(StatusChip.style(for: .done).symbol == "checkmark")
+        #expect(StatusChip.style(for: .working) == (label: "working", tone: .accent, symbol: "waveform"))
+        #expect(StatusChip.style(for: .idle) == (label: "idle", tone: .neutral, symbol: nil))
+        #expect(StatusChip.style(for: .done) == (label: "done", tone: .success, symbol: "checkmark"))
         #expect(StatusChip.style(for: .errored).tone == .danger)
         #expect(StatusChip.style(for: .unknown) == (label: "unknown", tone: .neutral, symbol: nil))
+    }
+
+    /// Every tone has its own solid and soft colour from the one semantic family.
+    @Test func chipTonesMapToTheFamily() {
+        let expected: [ChipTone: (Color, Color)] = [
+            .signal: (Palette.warning, Palette.signalSoft),
+            .accent: (Palette.accent, Palette.accentSoft),
+            .success: (Palette.success, Palette.successSoft),
+            .danger: (Palette.danger, Palette.dangerSoft),
+            .neutral: (Palette.textSecondary, Palette.neutralSoft),
+            .violet: (Palette.violet, Palette.violetSoft),
+            .teal: (Palette.teal, Palette.tealSoft),
+        ]
+        for tone in ChipTone.allCases {
+            #expect(tone.foreground == expected[tone]?.0)
+            #expect(tone.background == expected[tone]?.1)
+        }
+    }
+
+    @Test func toastTones() {
+        #expect(ToastView.tone(.conflict) == .accent)
+        #expect(ToastView.tone(.error) == .danger)
+        #expect(ToastView.tone(.info) == .accent)
+    }
+
+    @Test func searchFocusRing() {
+        #expect(Interaction.focusRing(isFocused: true, rest: .clear) == Palette.accent.opacity(0.7))
+        #expect(Interaction.focusRing(isFocused: false, rest: .clear) == .clear)
+    }
+
+    /// Connected is green, reconnecting amber, failed red, each with a soft tint.
+    @Test func connectionTones() {
+        #expect(ConnectionDescription.Tone.good.color == Palette.success)
+        #expect(ConnectionDescription.Tone.pending.color == Palette.signal)
+        #expect(ConnectionDescription.Tone.bad.color == Palette.danger)
+        #expect(ConnectionDescription.Tone.good.soft == Palette.successSoft)
+        #expect(ConnectionDescription.Tone.pending.soft == Palette.warningSoft)
+        #expect(ConnectionDescription.Tone.bad.soft == Palette.dangerSoft)
     }
 
     @Test func connectionDescriptions() {
@@ -143,6 +228,7 @@ struct ViewActionTests {
 
     @Test func decidedOutcomes() {
         #expect(DecidedRow.outcome(.allowed).label == "allowed")
+        #expect(DecidedRow.outcome(.allowed).tone == .success)
         #expect(DecidedRow.outcome(.denied).tone == .danger)
         #expect(DecidedRow.outcome(.expired).symbol == "clock")
         #expect(DecidedRow.outcome(.pending).symbol == "hourglass")
@@ -168,6 +254,7 @@ struct ViewActionTests {
 
     @Test func toastSymbols() {
         #expect(ToastView.symbol(.conflict) != ToastView.symbol(.error))
+        #expect(ToastView.symbol(.info) == "checkmark.circle")
     }
 
     @Test(arguments: [
@@ -183,8 +270,9 @@ struct ViewActionTests {
     }
 
     @Test func areaTitlesAndSymbols() {
-        #expect(AppArea.allCases.map(\.title) == ["Inbox", "Sessions", "Decided for you"])
-        #expect(Set(AppArea.allCases.map(\.symbol)).count == 3)
+        #expect(AppArea.allCases.map(\.title) == ["Home", "Inbox", "Sessions", "Decided for you", "Supervisor", "Dashboard"])
+        #expect(Set(AppArea.allCases.map(\.symbol)).count == 6)
+        #expect(AppArea.home.id == 0)
         #expect(AppArea.sessions.id == 2)
     }
 

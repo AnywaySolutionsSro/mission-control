@@ -57,7 +57,7 @@ concurrency:
 jobs:
   resolve:
     name: resolve the tag
-    if: github.repository == 'AnywaySolutionsSro/mission-control' && github.ref == 'refs/heads/main'
+    if: github.repository == 'AnywaySolutionsSro/octopod' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -169,7 +169,7 @@ jobs:
         id: archive
         run: |
           set -euo pipefail
-          ditto -c -k --keepParent "build/Mission Control.app" "$RUNNER_TEMP/unsigned-app.zip"
+          ditto -c -k --keepParent "build/Octopod.app" "$RUNNER_TEMP/unsigned-app.zip"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned-app.zip" | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
 
       - name: Upload the unsigned bundle
@@ -233,10 +233,10 @@ jobs:
           echo "Bundle SHA-256 $actual matches the build job (artifact digest $ARTIFACT_DIGEST)."
           rm -rf build && mkdir build
           ditto -x -k "$archive" build
-          [[ -d "build/Mission Control.app" ]] || { echo "::error::no bundle in the artifact"; exit 1; }
+          [[ -d "build/Octopod.app" ]] || { echo "::error::no bundle in the artifact"; exit 1; }
 
       - name: Pin Sparkle.framework to the hash-verified Sparkle release
-        run: scripts/release.sh pin-sparkle "build/Mission Control.app"
+        run: scripts/release.sh pin-sparkle "build/Octopod.app"
 
       - name: Import the Developer ID certificate into a temporary keychain
         env:
@@ -289,9 +289,9 @@ jobs:
           MC_SIGN_IDENTITY: ${{ secrets.MC_SIGN_IDENTITY }}
         run: |
           set -euo pipefail
-          entitlements="$GITHUB_WORKSPACE/app-inputs/Resources/MissionControl.entitlements"
+          entitlements="$GITHUB_WORKSPACE/app-inputs/Resources/Octopod.entitlements"
           if [[ -f "$entitlements" ]]; then export MC_ENTITLEMENTS="$entitlements"; else export MC_ENTITLEMENTS=none; fi
-          scripts/sign-app.sh "build/Mission Control.app"
+          scripts/sign-app.sh "build/Octopod.app"
 
       - name: scripts/release.sh package (notarise, staple, zip, Sparkle-sign, appcast)
         env:
@@ -313,7 +313,7 @@ jobs:
         with:
           name: release
           path: |
-            build/release/MissionControl-*.zip
+            build/release/Octopod-*.zip
             build/release/appcast.xml
             build/release/SHA256SUMS
           if-no-files-found: error

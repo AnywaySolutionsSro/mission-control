@@ -9,6 +9,8 @@ enum CardText {
     /// of more than `maxLength * 4` scalars always comes back truncated, with `…`.
     private static let scanFactor = 5
 
+    /// A prefix cut (`boundedPrefix`) always reads as truncated: `reveal` drops no scalar, so
+    /// more than `maxLength * 4` of them never fit (see `scanFactor`).
     static func reveal(_ s: String, maxLength: Int) -> RevealedText {
         TextSanitizer.reveal(boundedPrefix(s, maxLength: maxLength) ?? s, maxLength: maxLength)
     }
@@ -36,7 +38,36 @@ enum CardText {
     }
 
     static func plain(_ s: String, maxLength: Int) -> String {
-        TextSanitizer.plain(boundedPrefix(s, maxLength: maxLength) ?? s, maxLength: maxLength)
+        plainResult(s, maxLength: maxLength).text
+    }
+
+    /// `plain`, and whether it cut anything: the sanitizer's own cut (its result differs from
+    /// an uncut sanitization, as UTF-8), a sanitizer limit (`SanitizedText.capped`), or the
+    /// bounded prefix's. A cut text always ends with `…`, unless only a limit changed it.
+    static func plainResult(_ s: String, maxLength: Int) -> (text: String, truncated: Bool) {
+        let prefix = boundedPrefix(s, maxLength: maxLength)
+        let source = prefix ?? s
+        let result = TextSanitizer.plainResult(source, maxLength: maxLength)
+        let text = result.text
+        if prefix == nil {
+            let uncut = TextSanitizer.plain(source, maxLength: source.utf8.count + 1)
+            return (text, result.capped || !text.utf8.elementsEqual(uncut.utf8))
+        }
+        return (text.hasSuffix("…") ? text : ellipsized(text, maxLength: maxLength), true)
+    }
+
+    /// Whether `plain` shows `s` uncut.
+    static func plainFits(_ s: String, maxLength: Int) -> Bool {
+        !plainResult(s, maxLength: maxLength).truncated
+    }
+
+    /// `text` ending with `…`, within `maxLength` Characters and `maxLength * 4` bytes.
+    static func ellipsized(_ text: String, maxLength: Int) -> String {
+        var kept = text
+        while !kept.isEmpty, kept.count + 1 > maxLength || kept.utf8.count + 3 > maxLength * 4 {
+            kept.removeLast()
+        }
+        return kept + "…"
     }
 
     /// The first `maxLength * scanFactor` scalars, or nil when `s` is no longer than that.

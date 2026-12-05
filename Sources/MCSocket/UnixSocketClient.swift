@@ -45,6 +45,12 @@ public actor LineConnection {
         self.handle = handle
     }
 
+    /// The executable of the process on the other end, as the kernel knows it now
+    /// (`LOCAL_PEERPID`, then `proc_pidpath`); `nil` when that process is gone.
+    public nonisolated var peerExecutable: String? {
+        PeerCredentials.pid(of: handle.fd).flatMap(ProcessIdentity.executable)
+    }
+
     /// The next line without its newline, or `nil` at end of stream or after `close()`.
     /// An unterminated tail at end of stream is discarded.
     public func readLine() async throws -> Data? {
@@ -80,10 +86,17 @@ public actor LineConnection {
         try await handle.writeAll(data)
     }
 
-    /// Half-closes the socket: the peer reads end of stream after what was written, and
-    /// this side can still read until the peer closes.
-    public func finishWriting() {
-        handle.shutdownWrite()
+    /// From the next read on, a read that gets nothing for `duration` fails with
+    /// `SocketError.timedOut` and closes the connection. A socket that refuses the option
+    /// (its peer already closed) fails its next read anyway.
+    public func setReceiveTimeout(_ duration: Duration) {
+        try? handle.setTimeout(SO_RCVTIMEO, duration, toleratesClosedPeer: true)
+    }
+
+    /// From the next write on, a write that makes no progress for `duration` fails with
+    /// `SocketError.timedOut`. For a peer that may stop reading without closing.
+    public func setSendTimeout(_ duration: Duration) {
+        try? handle.setTimeout(SO_SNDTIMEO, duration, toleratesClosedPeer: true)
     }
 
     /// Shuts the socket down in both directions, waking any pending read or write.
@@ -181,7 +194,7 @@ final class SocketHandle: Sendable {
         try Posix.check(fcntl(fd, F_SETFL, enabled ? flags | O_NONBLOCK : flags & ~O_NONBLOCK), "fcntl")
     }
 
-    private func setTimeout(_ option: Int32, _ duration: Duration, toleratesClosedPeer: Bool) throws(SocketError) {
+    func setTimeout(_ option: Int32, _ duration: Duration, toleratesClosedPeer: Bool) throws(SocketError) {
         var value = SocketIO.timeval(duration)
         try checkOption(
             setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size)),
@@ -202,11 +215,6 @@ final class SocketHandle: Sendable {
         if first {
             Darwin.shutdown(fd, SHUT_RDWR)
         }
-    }
-
-    /// Shuts the sending direction down; reading is unaffected.
-    func shutdownWrite() {
-        Darwin.shutdown(fd, SHUT_WR)
     }
 
     /// Up to `maxBytes` bytes; empty at end of stream.

@@ -2,6 +2,9 @@ import Foundation
 
 public enum SessionStatus: String, Codable, Sendable {
     case working, waitingOnMe, idle, done, errored
+    /// The Studio or the host restarted while the session ran: its agent is gone, but its
+    /// conversation can be resumed (`ClientMessage.resumeSession`).
+    case interrupted
     /// A status from a newer host; shown neutrally.
     case unknown
 
@@ -21,6 +24,40 @@ public enum AgentKind: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// How a session's agent asks for permission. A mode this version does not know decodes
+/// as `.rules`, the mode that asks the most.
+public enum PermissionMode: String, Codable, Sendable, CaseIterable {
+    /// Our hook and rules engine decide; risky actions come to the inbox.
+    case rules
+    /// The agent accepts file edits itself; everything else goes through the rules.
+    case acceptEdits
+    /// The agent reads and plans, and asks before it changes anything (protocol version 3).
+    case plan
+    /// The agent runs everything without asking: nothing reaches the inbox.
+    case bypass
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .rules
+    }
+}
+
+/// What drives a session's conversation: the agent's structured protocol, or the agent's own
+/// TUI in a terminal the user opened ("Open in terminal"). Never both. A drive this version
+/// does not know decodes as `.structured`.
+public enum SessionDrive: String, Codable, Sendable {
+    case structured, terminal
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .structured
+    }
+}
+
+/// Why a session runs with less than its mode allows.
+public enum SessionRestriction: String, Codable, Sendable {
+    /// Codex does not trust the folder yet: it reads only, and asks before every change.
+    case untrustedFolder
+}
+
 public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let id: String
     public let name: String
@@ -29,6 +66,27 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let lastActivity: Date
     public let task: String?
     public let agent: AgentKind
+    public let permissionMode: PermissionMode
+    /// The model's display name from the agent's status line (`Opus 5.5`), if reported.
+    public let model: String?
+    /// How much of the context window is used, 0...100, if reported.
+    public let contextUsedPercent: Double?
+    /// The session's cost estimate in US dollars (a list-price estimate on a subscription).
+    public let costUSD: Double?
+    /// What the session started in the background and has not heard the end of (Claude
+    /// only). `nil` (omitted on the wire) when there is none, when the host cannot tell,
+    /// and from a host that predates it.
+    public let backgroundTasks: [BackgroundTaskInfo]?
+    /// The name the user gave the session (W4-NAME), shown instead of `name` wherever the
+    /// session appears. `name` stays the tmux name, never derived from it. `nil` (omitted on
+    /// the wire) when there is none, and from a host that predates it.
+    public let title: String?
+    /// What drives the conversation. `nil` (omitted on the wire) from a host that predates
+    /// structured sessions.
+    public let drive: SessionDrive?
+    /// Why the session runs with less than its mode allows. `nil` (omitted on the wire) when
+    /// nothing restricts it, and from a host that predates it.
+    public let restriction: SessionRestriction?
 
     public init(
         id: String,
@@ -37,7 +95,15 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         status: SessionStatus,
         lastActivity: Date,
         task: String?,
-        agent: AgentKind = .claude
+        agent: AgentKind = .claude,
+        permissionMode: PermissionMode = .rules,
+        model: String? = nil,
+        contextUsedPercent: Double? = nil,
+        costUSD: Double? = nil,
+        backgroundTasks: [BackgroundTaskInfo]? = nil,
+        title: String? = nil,
+        drive: SessionDrive? = nil,
+        restriction: SessionRestriction? = nil
     ) {
         self.id = id
         self.name = name
@@ -46,14 +112,94 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.lastActivity = lastActivity
         self.task = task
         self.agent = agent
+        self.permissionMode = permissionMode
+        self.model = model
+        self.contextUsedPercent = contextUsedPercent
+        self.costUSD = costUSD
+        self.backgroundTasks = backgroundTasks
+        self.title = title
+        self.drive = drive
+        self.restriction = restriction
+    }
+
+    /// The same session in another status.
+    public func with(status: SessionStatus, lastActivity: Date) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
+    }
+
+    /// The same session with other background work (`nil`: none, or unknown).
+    public func with(backgroundTasks: [BackgroundTaskInfo]?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
+    }
+
+    /// The same session with another name from the user (`nil`: none).
+    public func with(title: String?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
+    }
+
+    /// The same session driven another way (`nil`: as a host that predates it reports).
+    public func with(drive: SessionDrive?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
+    }
+
+    /// The same session with another restriction (`nil`: none).
+    public func with(restriction: SessionRestriction?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
+    }
+
+    /// What people read: the user's name for it, else the tmux name.
+    public var displayName: String {
+        title ?? name
+    }
+
+    /// The same session with other status line values.
+    public func with(model: String?, contextUsedPercent: Double?, costUSD: Double?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, projectPath, status, lastActivity, task, agent
+        case id, name, projectPath, status, lastActivity, task, agent, permissionMode
+        case model, contextUsedPercent, costUSD, backgroundTasks, title, drive, restriction
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
-    /// this version does not know decodes as `.unknown`.
+    /// this version does not know decodes as `.unknown`. A peer that predates
+    /// `permissionMode` omits it; its sessions ask through the rules. The status line values
+    /// are optional and only informative: missing or malformed ones decode as `nil`. An
+    /// older host's `needsTerminal` and `trustPrompt` keys (the old engine) are ignored.
+    /// `drive` and `restriction`
+    /// are absent from a host that predates them: a malformed one reads as absent, an unknown
+    /// drive as `.structured` and an unknown restriction as none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -63,6 +209,16 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         lastActivity = try container.decode(Date.self, forKey: .lastActivity)
         task = try container.decodeIfPresent(String.self, forKey: .task)
         agent = try container.decodeIfPresent(AgentKind.self, forKey: .agent) ?? .claude
+        permissionMode = try container.decodeIfPresent(PermissionMode.self, forKey: .permissionMode) ?? .rules
+        model = try? container.decodeIfPresent(String.self, forKey: .model)
+        contextUsedPercent = try? container.decodeIfPresent(Double.self, forKey: .contextUsedPercent)
+        costUSD = try? container.decodeIfPresent(Double.self, forKey: .costUSD)
+        backgroundTasks = Self.decodeBackgroundTasks(from: container, forKey: .backgroundTasks)
+        // Only informative: a missing, malformed or empty name reads as none.
+        title = ((try? container.decodeIfPresent(String.self, forKey: .title)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+        drive = (try? container.decodeIfPresent(SessionDrive.self, forKey: .drive)) ?? nil
+        restriction = ((try? container.decodeIfPresent(String.self, forKey: .restriction)) ?? nil)
+            .flatMap(SessionRestriction.init(rawValue:))
     }
 }
 
@@ -74,9 +230,22 @@ public enum DecisionStatus: String, Codable, Sendable {
     case pending, allowed, denied, expired
 }
 
+/// How far an approval reaches: this request only, or every like request of the session
+/// (only when the agent offered that, `DecisionRecord.offersSessionScope`). A scope this
+/// version does not know decodes as `.once`, the narrowest.
+public enum DecisionScope: String, Codable, Sendable {
+    case once, session
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .once
+    }
+}
+
 public enum DecidedBy: Codable, Sendable, Hashable {
     case rule(String)
     case user
+    /// The user, through a signed one-tap action on a phone push (protocol version 2).
+    case phone
 }
 
 public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
@@ -97,6 +266,22 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
     public let ruleReason: String?
     /// The host cut `detail`: the user cannot see the whole request, so it is never approved.
     public let detailTruncated: Bool
+    /// Claude's `AskUserQuestion`, parsed: answered with `ClientMessage.answerQuestion`,
+    /// never approved. `nil` for every other tool, and from a host that predates it.
+    public let question: QuestionPrompt?
+    /// The plan the agent wants approved (`ExitPlanMode`), as Markdown source: untrusted
+    /// text. `nil` for every other request, and from a host that predates it.
+    public let plan: String?
+    /// What an MCP server asks the user to fill in or open (an elicitation). `nil` for every
+    /// other request, and from a host that predates it.
+    public let form: FormPrompt?
+    /// The agent offered "for this session": `ClientMessage.decide` may carry `.session`.
+    public let offersSessionScope: Bool
+    /// What the request asks beyond its `detail`, in the host's own words: for a command,
+    /// what changes how it runs ("in background", "timeout 600 s", "sandbox disabled").
+    /// Drawn apart from the detail, and part of what an approval approves. Empty for most
+    /// requests, and from a host that predates it.
+    public let notes: [String]
 
     public init(
         id: UUID,
@@ -111,7 +296,12 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         createdAt: Date,
         decidedAt: Date?,
         ruleReason: String? = nil,
-        detailTruncated: Bool = false
+        detailTruncated: Bool = false,
+        question: QuestionPrompt? = nil,
+        plan: String? = nil,
+        form: FormPrompt? = nil,
+        offersSessionScope: Bool = false,
+        notes: [String] = []
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -126,14 +316,30 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         self.decidedAt = decidedAt
         self.ruleReason = ruleReason
         self.detailTruncated = detailTruncated
+        self.question = question
+        self.plan = plan
+        self.form = form
+        self.offersSessionScope = offersSessionScope
+        self.notes = notes
+    }
+
+    /// The same record with the question's answers (or without its question).
+    public func with(question: QuestionPrompt?) -> DecisionRecord {
+        DecisionRecord(
+            id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline,
+            detail: detail, status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt,
+            decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated, question: question,
+            plan: plan, form: form, offersSessionScope: offersSessionScope, notes: notes)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, requestId, toolName, headline, detail, status, decidedBy, reason, createdAt, decidedAt
-        case ruleReason, detailTruncated
+        case ruleReason, detailTruncated, question, plan, form, offersSessionScope, notes
     }
 
-    /// A record from a host that predates `ruleReason` and `detailTruncated` has neither.
+    /// A record from a host that predates `ruleReason` and `detailTruncated` has neither;
+    /// a question that does not decode reads as none. So do a plan and a form, and a record
+    /// from a host that predates `offersSessionScope` (or sends something odd) offers none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -149,17 +355,34 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         decidedAt = try container.decodeIfPresent(Date.self, forKey: .decidedAt)
         ruleReason = try container.decodeIfPresent(String.self, forKey: .ruleReason)
         detailTruncated = try container.decodeIfPresent(Bool.self, forKey: .detailTruncated) ?? false
+        question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
+        plan = (try? container.decodeIfPresent(String.self, forKey: .plan)) ?? nil
+        form = (try? container.decodeIfPresent(FormPrompt.self, forKey: .form)) ?? nil
+        offersSessionScope = (try? container.decodeIfPresent(Bool.self, forKey: .offersSessionScope)) ?? false
+        notes = (try? container.decodeIfPresent([String].self, forKey: .notes)) ?? []
     }
 }
 
 public struct ProjectInfo: Codable, Sendable, Hashable {
     public let name: String
     public let path: String
+    /// The SHA-256 of the project's logo (`ProjectLogo.hash`), when it has one. Absent from
+    /// a host that predates logos.
+    public let logoHash: String?
+    /// False for a project folder that is not a git repository (W4-ROOTS): it runs sessions,
+    /// but the git features (Git panel, review, worktrees) are not offered. Absent (nil)
+    /// from a host that predates it, whose projects are all repositories.
+    public let hasGit: Bool?
 
-    public init(name: String, path: String) {
+    public init(name: String, path: String, logoHash: String? = nil, hasGit: Bool? = nil) {
         self.name = name
         self.path = path
+        self.logoHash = logoHash
+        self.hasGit = hasGit
     }
+
+    /// Whether the git features apply: true unless the host says it is not a repository.
+    public var isGitRepository: Bool { hasGit != false }
 }
 
 /// The client's view of its link to the host.

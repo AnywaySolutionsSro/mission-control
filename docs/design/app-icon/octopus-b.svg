@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AI Mission Control app icon, variation B: the cyber-octopus in three-quarter view, its
+     head tilted, six circuit-trace tentacles trailing and wrapping to the right. Flat. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#22262D" stroke-width="4"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="300,520 240,580 240,740"/>
+    <polyline points="340,560 340,740 410,810"/>
+    <polyline points="410,590 410,690 510,790 620,790"/>
+    <polyline points="480,590 570,680 700,680 760,740"/>
+    <polyline points="540,560 600,620 780,620 820,580"/>
+    <polyline points="590,500 700,500 760,440 760,340"/>
+  </g>
+  <g fill="#121519" stroke="#6AA6FF" stroke-width="16">
+    <circle cx="240" cy="740" r="22"/><circle cx="410" cy="810" r="22"/>
+    <circle cx="620" cy="790" r="22"/><circle cx="760" cy="740" r="22"/>
+    <circle cx="820" cy="580" r="22"/><circle cx="760" cy="340" r="22"/>
+  </g>
+  <g transform="rotate(-18 440 400)">
+    <ellipse cx="440" cy="400" rx="200" ry="215" fill="#2B3038" stroke="#3A414C" stroke-width="6"/>
+    <rect x="250" y="370" width="290" height="84" rx="42" fill="#0A0C10"/>
+    <circle cx="320" cy="412" r="28" fill="#6AA6FF"/>
+    <circle cx="460" cy="412" r="22" fill="#6AA6FF"/>
+    <circle cx="327" cy="404" r="9" fill="#BFD8FF"/>
+  </g>
+</svg>

@@ -50,11 +50,12 @@ import Testing
         do {
             let store = try Store(path: path)
             let raw = store.rawDatabase
-            // Back to schema 1: drop the new columns' table and recreate it as it was.
+            // Back to schema 1: drop the new columns' tables and recreate them as they were.
             try raw.execute("DROP TRIGGER decisions_no_delete")
             try raw.execute("DROP TRIGGER decisions_immutable_once_resolved")
             try raw.execute("DROP TABLE decisions")
-            for statement in Migrations.all[0] where statement.contains("decisions") {
+            try raw.execute("DROP TABLE sessions")
+            for statement in Migrations.all[0] where statement.contains("decisions") || statement.contains("TABLE sessions") {
                 try raw.execute(statement)
             }
             try raw.execute(

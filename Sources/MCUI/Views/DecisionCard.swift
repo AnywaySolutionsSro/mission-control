@@ -11,6 +11,9 @@ struct DecisionCard: View {
     let isSelected: Bool
     let isReplying: Bool
     let canDecide: Bool
+    /// False on a supervisor's review card (spec §8.5): Approve is once only, with no
+    /// "for this session", and a tap selects the request as once only for the keys too.
+    var allowsSessionScope = true
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -32,8 +35,9 @@ struct DecisionCard: View {
             } else {
                 CommandWell(detail: card.detail, showsPrompt: card.showsPrompt, hostTruncated: card.hostTruncated)
             }
+            DecisionNotesRow(notes: card.notes)
             if isReplying {
-                ReplyField(model: model)
+                ReplyField(model: model, agent: model.agent(ofSession: card.sessionId))
             }
             actions
         }
@@ -52,6 +56,9 @@ struct DecisionCard: View {
     private var meta: some View {
         HStack(spacing: Metrics.sm) {
             WaitingChip(model: model, since: card.createdAt)
+            ProjectBadge(
+                logos: model.logos, projectPath: model.projectPath(ofSession: card.sessionId), name: card.projectName,
+                size: 16)
             Text(verbatim: card.projectName)
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)
@@ -75,19 +82,24 @@ struct DecisionCard: View {
             .padding(.vertical, Metrics.cardPadding + Metrics.xs)
     }
 
+    /// The catalog's key for `intent`, on the selected card only: the keys act on that one.
+    func key(_ intent: KeyIntent) -> String? {
+        isSelected ? ShortcutCatalog.hint(for: intent) : nil
+    }
+
     private var actions: some View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
                 approveOrOpen
-                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
-                    .buttonStyle(PillStyle(kind: .outline))
-                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: key(.approvalDeny)) }
+                    .buttonStyle(PillStyle(kind: .deny))
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: key(.reply)) }
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
-            if !canDecide {
-                Chip(text: "offline · decisions paused", tone: .neutral, symbol: "wifi.slash")
-            }
+            // The actions never squeeze; the offline note gives way instead.
+            .fixedSize()
+            ApprovalOfflineChip(canDecide: canDecide, isQueueing: model.isQueueing, needsConnection: offlineNote)
             Spacer(minLength: Metrics.sm)
             Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
@@ -95,23 +107,55 @@ struct DecisionCard: View {
     }
 
     /// Approve only for what the user can see in full; otherwise "Open full command", or
-    /// nothing when even that cannot show it all (the host cut it).
+    /// nothing when even that cannot show it all (the host cut it). A plan or a form is
+    /// reviewed on its own card in the session, never approved from here; Approve splits
+    /// into the scope control where the agent offered "for this session".
     @ViewBuilder private var approveOrOpen: some View {
-        if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+        if model.requiresTheCard(card.id) {
+            Button(action: openLiveView) { PillLabel(title: Self.reviewTitle, symbol: "text.viewfinder", key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
+        } else if model.canApprove(card), offersSessionScope {
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession, showsKeys: isSelected)
+        } else if model.canApprove(card) {
+            Button(action: approve) { PillLabel(title: approveTitle, symbol: "checkmark", key: key(.approvalAllow)) }
+                .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
         }
     }
 
+    static let reviewTitle = "Review in session"
+
+    /// Plans, forms and session-wide approvals are not queued while reconnecting.
+    private var offlineNote: String? {
+        guard model.canApprove(card) else { return nil }
+        if model.requiresTheCard(card.id) { return PlanApprovalCard.offlineNote }
+        return offersSessionScope ? ScopeControl.offlineNote : nil
+    }
+
+    /// "Approve this time" on a once-only card whose agent offered the session, so the
+    /// choice not given is named; "Approve" otherwise.
+    var approveTitle: String {
+        let offered = model.pending.first { $0.id == card.id }?.offersSessionScope == true
+        return !allowsSessionScope && offered ? ScopeControl.onceTitle : "Approve"
+    }
+
+    /// "For this session" is drawn: the agent offered it and this card allows it.
+    var offersSessionScope: Bool {
+        allowsSessionScope && model.offersSessionScope(card.id)
+    }
+
     func select() {
-        model.select(decision: card.id)
+        model.select(decision: card.id, onceOnly: !allowsSessionScope)
+    }
+
+    func approveForSession() {
+        model.approveForSession(id: card.id)
     }
 
     func openFullCommand() {
-        model.select(decision: card.id)
+        select()
         model.openFullDetail(id: card.id)
     }
 
@@ -123,8 +167,11 @@ struct DecisionCard: View {
         model.decide(id: card.id, verdict: .deny)
     }
 
+    /// The Inbox's reply on the card the keys act on; on a once-only (review) card, a reply
+    /// on this card's own request.
     func reply() {
-        model.select(decision: card.id)
+        guard allowsSessionScope else { return model.beginReply(onReviewOf: card.id) }
+        select()
         model.beginReply()
     }
 
@@ -217,16 +264,19 @@ private struct WellStyle: ViewModifier {
     }
 }
 
-/// Inline reply: denies the request with a message telling Claude what to do instead.
+/// Inline reply: denies the request with a message telling the session's agent what to do instead.
 struct ReplyField: View {
     @Bindable var model: AppModel
+    let agent: AgentKind
+    /// The field's own prompt; nil for "Tell <agent> what to do instead".
+    var placeholder: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "arrowshape.turn.up.left")
                 .foregroundStyle(Palette.textTertiary)
-            TextField("Tell Claude what to do instead", text: $model.replyDraft)
+            TextField(placeholder ?? Self.placeholder(for: agent), text: $model.replyDraft)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .focused($focused)
@@ -243,9 +293,14 @@ struct ReplyField: View {
         .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
-                .strokeBorder(Palette.strokeStrong, lineWidth: 1)
+                .strokeBorder(Palette.accent.opacity(0.55), lineWidth: 1.5)
         )
         .onAppear(perform: focus)
+    }
+
+    /// "Tell Codex what to do instead".
+    static func placeholder(for agent: AgentKind) -> String {
+        "Tell \(AgentBadge.name(for: agent)) what to do instead"
     }
 
     func focus() {

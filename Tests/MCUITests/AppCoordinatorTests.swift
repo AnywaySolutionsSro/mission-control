@@ -6,7 +6,8 @@ import Synchronization
 import Testing
 @testable import MCUI
 
-/// A link to a pretend host: records what the app writes, answers hello with `greeting`.
+/// A link to a pretend host: records what the app writes, answers hello with `greeting`
+/// and every ping with its pong.
 final class ScriptedChannel: ByteChannel, Sendable {
     private let stream: AsyncThrowingStream<Data, any Error>
     private let input: AsyncThrowingStream<Data, any Error>.Continuation
@@ -28,6 +29,11 @@ final class ScriptedChannel: ByteChannel, Sendable {
         if case .hello = message, let greeting {
             push(greeting)
         }
+        // A host that announces pings answers them. Unanswered, the heartbeat would declare
+        // this link dead after 30 s of wall time, which a busy run can spend in one test.
+        if case .ping(let nonce) = message {
+            push(.pong(nonce: nonce))
+        }
     }
 
     func close() async {
@@ -39,14 +45,47 @@ final class ScriptedChannel: ByteChannel, Sendable {
     }
 }
 
-/// Polls a main-actor condition for up to about 5 s.
+extension AsyncStream<ConnectionState>.Iterator {
+    /// Whether the next state is a reconnect. The attempt is not compared: retries are
+    /// fast now, and on a slow run several may have passed before the test looks.
+    mutating func nextIsReconnecting() async -> Bool {
+        if case .reconnecting = await next() { true } else { false }
+    }
+}
+
+extension Heartbeat {
+    /// For links to pretend hosts that never answer a ping: no beat and no deadline ever
+    /// comes due, so a slow test run is not mistaken for a dead link.
+    static let calm = Heartbeat(
+        interval: .seconds(3600), silenceLimit: .seconds(7200), probeTimeout: .seconds(3600), helloTimeout: .seconds(3600))
+}
+
+/// How long the main-actor waits below go on: counted in polls, never in seconds.
+enum MainActorWait {
+    /// At least a minute of sleeping on an idle machine. A busy one stretches every poll,
+    /// so the budget grows with the load instead of running out because of it.
+    static let polls = 6_000
+    static let pause: Duration = .milliseconds(10)
+}
+
+/// Waits until a main-actor condition holds. Every poll gives the main actor away for a
+/// whole turn, so however long other tests' renders hold it (minutes, in a full parallel
+/// run), the work this waits for gets its turns before the condition is read again. A
+/// wall-clock deadline does not: it can pass during a single suspension, before that work
+/// ran at all. False only after `MainActorWait.polls` such turns.
 @MainActor
 func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<MainActorWait.polls {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(for: MainActorWait.pause)
     }
     return condition()
+}
+
+/// `eventually` under the name the presence, lock and attachment suites use.
+@MainActor
+func until(_ condition: () -> Bool) async -> Bool {
+    await eventually(condition)
 }
 
 @MainActor
@@ -59,7 +98,8 @@ struct AppCoordinatorTests {
     }
 
     func connection(to channel: ScriptedChannel) -> HostConnection {
-        HostConnection(makeChannel: { channel }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        HostConnection(
+            makeChannel: { channel }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) }, heartbeat: .calm)
     }
 
     @Test func messagesFlowBothWays() async throws {
@@ -80,12 +120,25 @@ struct AppCoordinatorTests {
 
         #expect(await eventually { model.connection == .connected && model.pending.count == 3 })
         #expect(roles == [.client])
-        #expect(channel.writes.first == .hello(cursor: nil))
+        #expect(channel.writes.first == .hello(cursor: nil, features: ClientFeature.announced))
 
         model.approveSelected()
         model.interrupt(sessionId: Fixtures.sessions[0].id)
-        #expect(await eventually { channel.writes.count == 3 })
-        #expect(channel.writes.dropFirst() == [
+        // A slow run may fit a heartbeat ping in between; it is not what is checked here.
+        func written() -> [ClientMessage] {
+            channel.writes.filter { message in
+                if case .ping = message { return false }
+                return true
+            }
+        }
+        #expect(await eventually { written().count == 7 })
+        // The host announces grants: they are opened once on the link (`syncGrantsSubscription`),
+        // whenever its features arrive among the rest.
+        #expect(written().filter { $0 == .openGrants }.count == 1)
+        #expect(written().dropFirst().filter { $0 != .openGrants } == [
+            .listAgents,
+            .listProjects,
+            .listProjectSources,
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .interrupt(sessionId: Fixtures.sessions[0].id),
         ])
@@ -98,6 +151,50 @@ struct AppCoordinatorTests {
         await coordinator.stop()
         await running.value
         #expect(center.delegate != nil)
+    }
+
+    @Test func quittingWritesAHeldRemovalBeforeTeardown() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.removeProjectSource("~/old")
+        #expect(model.toast?.canUndo == true)
+        #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        // Committed and written; until the host answers, settling waits (here, to its limit).
+        model.flushHeldAction()
+        #expect(await !coordinator.settle(within: .milliseconds(100)))
+        #expect(await eventually { channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)) })
+        #expect(await !coordinator.settle(within: .milliseconds(50)))
+        #expect(model.awaitsHostAnswer)
+        // The host's new list answers it.
+        channel.push(.projectSources([]))
+        #expect(await coordinator.settle(within: .seconds(2)))
+        coordinator.stopHost()
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func drainingGivesUpAtItsLimit() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
+            host: nil, notifications: router(model)
+        )
+        // Not connected: nothing can be written or answered, so nothing is waited for.
+        coordinator.enqueue(.listAgents)
+        #expect(await coordinator.settle(within: .seconds(2)))
+        model.apply(.connected) // never started: never written
+        #expect(await !coordinator.settle(within: .milliseconds(20)))
+        #expect(coordinator.unsent == 1)
+        // Stopped: nothing will be written, so nothing is waited for.
+        await coordinator.stop()
+        #expect(coordinator.unsent == 0)
+        #expect(await coordinator.settle(within: .seconds(2)))
     }
 
     @Test func sendingWhileOfflineShowsAToast() async throws {
@@ -117,8 +214,11 @@ struct AppCoordinatorTests {
     }
 
     @Test func aHostThatCannotStartIsShownAndNothingConnects() async throws {
-        let root = try HostRoot()
+        // A folder that is not private: the host refuses to start.
+        let root = try HostRoot(writeConfig: false)
         defer { root.cleanUp() }
+        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
+        chmod(root.paths.root.path, 0o755)
         let model = AppModel()
         var connections = 0
         let coordinator = AppCoordinator(
@@ -127,10 +227,10 @@ struct AppCoordinatorTests {
                 connections += 1
                 return connection(to: ScriptedChannel())
             },
-            host: makeRuntime(root, hook: nil), notifications: router(model)
+            host: makeRuntime(root), notifications: router(model)
         )
         await coordinator.start()
-        #expect(model.connection == .failed("mc-hook is missing next to the app."))
+        #expect(model.connection == .failed("Its folder must be a private (0700) directory owned by you."))
         #expect(connections == 0)
         await coordinator.stop()
     }
@@ -225,7 +325,7 @@ struct ConnectionFactoryTests {
         await connection.start()
         var states = connection.states.makeAsyncIterator()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await connection.stop()
         let first = try #require(launcher.launches.withLock { $0.first })
         #expect(first.first == "/usr/bin/ssh")

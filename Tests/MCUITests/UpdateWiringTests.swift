@@ -97,22 +97,22 @@ struct UpdateWiringTests {
     }
 
     @Test func theVersionLabelShowsOnlyAWellFormedVersion() {
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.00.00"]) == "Mission Control 1.00.00")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "12.03.10"]) == "Mission Control 12.03.10")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "01.00.00"]) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "00.00.00"]) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "0.00.00"]) == "Mission Control 0.00.00")
-        #expect(AppVersion.label(info: nil) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: [:]) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": 1]) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.0"]) == "Mission Control (development build)")
-        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.00.00\u{202E}x"]) == "Mission Control (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.00.00"]) == "Octopod 1.00.00")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "12.03.10"]) == "Octopod 12.03.10")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "01.00.00"]) == "Octopod (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "00.00.00"]) == "Octopod (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "0.00.00"]) == "Octopod 0.00.00")
+        #expect(AppVersion.label(info: nil) == "Octopod (development build)")
+        #expect(AppVersion.label(info: [:]) == "Octopod (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": 1]) == "Octopod (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.0"]) == "Octopod (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.00.00\u{202E}x"]) == "Octopod (development build)")
     }
 
     @Test func theShellShowsTheEnvironmentsVersion() throws {
         let rig = try ShellRig()
-        let shell = AppShell(environment: rig.environment(version: "Mission Control 2.01.00"))
-        #expect(shell.versionLabel == "Mission Control 2.01.00")
-        #expect(AppShell(environment: rig.environment()).versionLabel == "Mission Control (development build)")
+        let shell = AppShell(environment: rig.environment(version: "Octopod 2.01.00"))
+        #expect(shell.versionLabel == "Octopod 2.01.00")
+        #expect(AppShell(environment: rig.environment()).versionLabel == "Octopod (development build)")
     }
 }

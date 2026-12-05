@@ -131,7 +131,7 @@ struct NotificationRouterTests {
         let review = try #require(center.categories.first { $0.identifier == "DECISION_REVIEW" })
         #expect(review.actions.map(\.identifier) == ["OPEN"])
         #expect(review.actions[0].options.contains(.foreground))
-        #expect(center.categories.count == 2)
+        #expect(center.categories.count == 3)
     }
 
     @Test func refusedAuthorizationIsLoggedNotFatal() async {
@@ -167,7 +167,7 @@ struct NotificationRouterTests {
         await router.handle(created(plainRecord))
         let request = try #require(center.added.first)
         #expect(request.identifier == Fixtures.id(40).uuidString)
-        #expect(request.content.title == "Mission Control")
+        #expect(request.content.title == "Octopod")
         #expect(request.content.body == SanitizedDecision(plainRecord).headline + "\nswift test")
         #expect(request.content.body.hasPrefix("Run the tests"))
         // Two lines (headline, command), neither with a control character.
@@ -249,11 +249,29 @@ struct NotificationRouterTests {
         #expect(model.selection.decisionId == Fixtures.id(41))
     }
 
+    @Test func aCommandWithNotesIsNeverApprovedFromTheNotification() {
+        let base = Fixtures.decision(43, session: "s-7f3a", headline: "atelier · Bash: npm test", detail: "npm test", age: 5)
+        #expect(NotificationRouter.approvableCommand(base) == "npm test")
+        let noted = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName,
+            headline: base.headline, detail: base.detail, status: .pending, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil, notes: ["in background"])
+        #expect(NotificationRouter.approvableCommand(noted) == nil)
+        // An Approve that arrives all the same opens the card, where the notes are shown.
+        let model = makeModel()
+        model.apply(.event(seq: 60, .decisionCreated(noted)))
+        let router = makeRouter(model)
+        router.respond(action: "APPROVE", identifier: noted.id.uuidString)
+        #expect(sent.all.isEmpty)
+        #expect(opened.count == 1)
+        #expect(model.selection.decisionId == noted.id)
+    }
+
     @Test func offlineOrUnknownDecisionsOpenTheWindowInstead() {
         let model = makeModel()
         let router = makeRouter(model)
         router.respond(action: "DENY", identifier: Fixtures.id(99).uuidString)
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         router.respond(action: "APPROVE", identifier: Fixtures.id(1).uuidString)
         router.respond(action: "DENY", identifier: Fixtures.id(1).uuidString)
         #expect(sent.all.isEmpty)

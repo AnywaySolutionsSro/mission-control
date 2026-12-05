@@ -16,6 +16,10 @@ final class ShellRig {
     let login = FakeLoginService(status: .notRegistered)
     let launcher = RecordingLauncher()
     let appEvents = NotificationCenter()
+    /// Never the real Keychain.
+    let keys = FakeAPIKeyStore()
+    /// Records Settings' Show in Finder; never Finder itself.
+    let revealer = RevealRecorder()
     var activations = 0
     var runtimes: [(HostPaths, URL?, Bool)] = []
 
@@ -55,16 +59,23 @@ final class ShellRig {
             notificationCenter: center,
             loginService: loginService ? login : nil,
             isAppActive: { false },
-            activateApp: { [unowned self] in activations += 1 },
-            makeRuntime: { [unowned self] paths, hook, loginItem in
-                runtimes.append((paths, hook, loginItem != nil))
-                return HostRuntime(
-                    paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
-                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem
+            // Held weakly: the app may outlive the rig, and a late call must not trap.
+            activateApp: { [weak self] in self?.activations += 1 },
+            makeRuntime: { [weak self] paths, helpers, loginItem in
+                self?.runtimes.append((paths, helpers, loginItem != nil))
+                return HostRuntime.fake(
+                    paths: paths, helpers: URL(fileURLWithPath: "/usr/bin"),
+                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
             },
+            apiKeys: keys,
+            downloadRoot: root.paths.root.appendingPathComponent("downloads"),
             appEvents: appEvents,
-            log: log
+            log: log,
+            sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),
+            sessionDefaults: SessionDefaults(defaults: scratch.defaults),
+            userLogs: root.base.appendingPathComponent("user-logs"),
+            revealer: revealer
         )
     }
 }
@@ -92,7 +103,7 @@ struct AppShellTests {
         #expect(await eventually { shell.model.connection == .connected })
         #expect(rig.runtimes.count == 1)
         #expect(rig.runtimes[0].0 == rig.root.paths)
-        #expect(rig.runtimes[0].1 == nil) // /usr/bin has no mc-hook
+        #expect(rig.runtimes[0].1?.path == "/usr/bin") // the executable's folder
         #expect(rig.runtimes[0].2)
         #expect(rig.login.registrations == 1)
         #expect(shell.terminalHost == nil)
@@ -153,7 +164,7 @@ struct AppShellTests {
         shell.setup.host = "me@studio.local"
         shell.choose()
         #expect(shell.phase == .running(.client))
-        #expect(rig.store.clientConfig?.socketPath == "/Users/me/Library/Application Support/MissionControl/control.sock")
+        #expect(rig.store.clientConfig?.socketPath == "/Users/me/Library/Application Support/Octopod/control.sock")
     }
 
     @Test func changingTheRoleStopsAndAsksAgain() async throws {
@@ -196,27 +207,29 @@ struct AppShellTests {
         await AppShell(environment: rig.environment()).shutdown()
     }
 
-    @Test func theLiveEnvironmentIsSafeToBuildInTests() {
-        var asked = false
-        let live = AppEnvironment.live(notifications: {
-            asked = true
-            return FakeNotificationCenter()
-        })
-        // The test runner is not an app bundle, so the center is never even created.
-        #expect(live.notificationCenter == nil)
-        #expect(!asked)
-        _ = live.isAppActive()
-        live.activateApp()
-        live.log("live environment test")
-        #expect(live.appEvents === NotificationCenter.default)
-        #expect(live.executable != nil)
-        // The test runner's Info.plist has no update keys, so updates stay off.
-        #expect(live.makeUpdater({ nil }) == nil)
-        #expect(live.versionLabel == "Mission Control (development build)")
-        let root = try? HostRoot()
-        let runtime = live.makeRuntime(root!.paths, nil, nil)
-        #expect(runtime.paths == root!.paths)
-        root!.cleanUp()
+    /// The environment a test builds takes nothing from the machine unless the test says
+    /// so: no updater, no relaunch agent, no shared ssh directory, no sweep, no triggers,
+    /// no offline cache, no workspace events, no key monitors and no access setup. The live
+    /// one is built only in the app's composition root (`LiveDefaultsTests`).
+    @Test func aTestEnvironmentTakesNothingFromTheMachine() throws {
+        let rig = try ShellRig()
+        let environment = rig.environment()
+        #expect(environment.makeUpdater({ nil }) == nil)
+        #expect(environment.versionLabel == "Octopod (development build)")
+        #expect(environment.relaunchAgent == nil)
+        #expect(environment.sshControlDirectory() == nil)
+        environment.sweepOrphanedForwards()
+        #expect(environment.reconnectTriggers() == nil)
+        #expect(environment.offlineCache == nil)
+        #expect(environment.workspaceEvents !== NSWorkspace.shared.notificationCenter)
+        #expect(environment.access == nil)
+        environment.applyAppearance(.dark)
+        #expect(NSApplication.shared.appearance == nil)
+        environment.log("test environment")
+        #expect(environment.fontFamilies().contains("Menlo"))
+        let runtime = environment.makeRuntime(rig.root.paths, nil, nil)
+        #expect(runtime.paths == rig.root.paths)
+        #expect(rig.runtimes.count == 1)
     }
 
     @Test func notificationsNeedAnAppBundle() {
@@ -225,11 +238,6 @@ struct AppShellTests {
         #expect(AppEnvironment.notificationCenter(isBundled: true, make: { fake }) === fake)
     }
 
-    @Test func theStandardRuntimeUsesTheRealDependencies() throws {
-        let rig = try ShellRig()
-        let runtime = HostRuntime.standard(paths: rig.root.paths, hookBinary: nil, loginItem: nil)
-        #expect(runtime.paths == rig.root.paths)
-    }
 }
 
 @MainActor
@@ -237,9 +245,9 @@ struct SetupFormTests {
     @Test func theSocketPathFollowsTheHostUntilEdited() {
         let form = SetupForm()
         form.host = "you@studio"
-        #expect(form.socketPath == "/Users/you/Library/Application Support/MissionControl/control.sock")
+        #expect(form.socketPath == "/Users/you/Library/Application Support/Octopod/control.sock")
         form.host = "anna@studio.local"
-        #expect(form.socketPath == "/Users/anna/Library/Application Support/MissionControl/control.sock")
+        #expect(form.socketPath == "/Users/anna/Library/Application Support/Octopod/control.sock")
         form.socketPath = "/custom/control.sock"
         form.host = "you@studio"
         #expect(form.socketPath == "/custom/control.sock")

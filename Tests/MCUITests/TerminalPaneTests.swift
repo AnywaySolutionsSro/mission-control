@@ -15,6 +15,7 @@ final class LaunchRecorder {
 }
 
 @MainActor
+@Suite(.testWindows)
 struct TerminalPaneTests {
     static let system = TerminalSystem.fake(variables: ["PATH": "/usr/bin"], executables: ["/opt/homebrew/bin/tmux"])
 
@@ -59,11 +60,98 @@ struct TerminalPaneTests {
         #expect(recorder.commands == [command])
         #expect(view.nativeBackgroundColor == theme.background)
         #expect(view.nativeForegroundColor == theme.foreground)
+        #expect(view.font == TerminalFont.standard.resolve())
         TerminalHostView.dismantleNSView(view, coordinator: ())
+    }
+
+    @Test func aChangedFontReachesAnOpenTerminal() {
+        let recorder = LaunchRecorder()
+        let command = try! TerminalCommand.attach(sessionName: "docs-site-9b10", host: nil, system: Self.system).get()
+        let theme = TerminalTheme.forScheme(.dark)
+        let view = TerminalHostView(command: command, launcher: recorder.launcher, theme: theme).makeTerminal()
+        let menlo = TerminalFont(family: "Menlo", size: 15)
+        TerminalHostView(command: command, launcher: recorder.launcher, theme: theme, font: menlo).applyFont(to: view)
+        #expect(view.font == menlo.resolve())
+        TerminalHostView(command: command, launcher: recorder.launcher, theme: theme, font: menlo).applyFont(to: view)
+        #expect(view.font.familyName == "Menlo")
+        TerminalHostView.dismantleNSView(view, coordinator: ())
+    }
+
+    @Test func theTerminalTakesTheKeyboardWhenShownAndWhenClicked() async throws {
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        let other = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
+        window.contentView?.addSubview(other)
+        window.contentView?.addSubview(terminal)
+        #expect(await eventually { window.firstResponder === terminal })
+
+        // Something else takes the keyboard; a click on the terminal takes it back.
+        window.makeFirstResponder(other)
+        #expect(window.firstResponder !== terminal)
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: CGPoint(x: 50, y: 100), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        terminal.mouseDown(with: click)
+        #expect(await eventually { window.firstResponder === terminal })
+
+        // Already focused: nothing changes. Without a window: nothing happens.
+        terminal.takeKeyboard()
+        #expect(await eventually { window.firstResponder === terminal })
+        terminal.removeFromSuperview()
+        terminal.takeKeyboard()
+        try await settle()
+    }
+
+    /// The wheel goes to tmux (it scrolls the pane's history), clicks and drags never: a drag
+    /// selects text here.
+    @Test func onlyTheWheelIsReportedToTmux() throws {
+        let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        terminal.feed(text: "\u{1b}[?1002h\u{1b}[?1006h") // tmux asks for the mouse
+        #expect(terminal.allowMouseReporting)
+        var seen: [Bool] = []
+        terminal.local { seen.append(terminal.allowMouseReporting) }
+        #expect(seen == [false] && terminal.allowMouseReporting)
+        #expect(terminal.pointerCursor(modifiers: []) == .iBeam)
+        let types: [NSEvent.EventType] = [.leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+                                          .otherMouseDown, .otherMouseUp, .otherMouseDragged]
+        for type in types {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseUp: terminal.mouseUp(with: event)
+            case .leftMouseDragged: terminal.mouseDragged(with: event)
+            case .rightMouseDown: terminal.rightMouseDown(with: event)
+            case .rightMouseUp: terminal.rightMouseUp(with: event)
+            case .rightMouseDragged: terminal.rightMouseDragged(with: event)
+            case .otherMouseDown: terminal.otherMouseDown(with: event)
+            case .otherMouseUp: terminal.otherMouseUp(with: event)
+            default: terminal.otherMouseDragged(with: event)
+            }
+            #expect(terminal.allowMouseReporting)
+        }
+    }
+
+    private func settle() async throws {
+        try await Task.sleep(for: .milliseconds(50))
     }
 
     @Test func themesDifferPerScheme() {
         #expect(TerminalTheme.forScheme(.dark) != TerminalTheme.forScheme(.light))
+    }
+
+    /// Black and grey neutrals, blue only as the accent (the caret).
+    @Test(arguments: [ColorScheme.light, .dark])
+    func themeIsNeutralGreyWithABlueCaret(_ scheme: ColorScheme) throws {
+        let theme = TerminalTheme.forScheme(scheme)
+        for color in [theme.background, theme.foreground] {
+            let rgb = try #require(color.usingColorSpace(.sRGB))
+            let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+            #expect(channels.max()! - channels.min()! < 0.02)
+        }
+        let caret = try #require(theme.caret.usingColorSpace(.sRGB))
+        #expect(caret.blueComponent > caret.redComponent + 0.3)
     }
 
     @Test func paneStartsTheTerminalWhenRendered() {

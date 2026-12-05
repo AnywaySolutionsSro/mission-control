@@ -63,7 +63,27 @@ struct AppModelTests {
         }
         #expect(model.decided.count == AppModel.decidedLimit)
         #expect(model.decided.first?.headline == "h\(AppModel.decidedLimit + 4)")
-        #expect(model.decidedRows.first?.decidedBy == "you")
+        // The user decided every one: the feed lists none of them.
+        #expect(model.decidedRows.isEmpty)
+    }
+
+    @Test func decidedForYouListsOnlyRuleAndHostDecisions() {
+        let model = makeModel(pending: [])
+        let byRule = Fixtures.resolved(Fixtures.decision(201, session: "s-7f3a", headline: "rule", detail: "d", age: 4), .allowed, by: .rule("git"))
+        let byUser = Fixtures.resolved(Fixtures.decision(202, session: "s-7f3a", headline: "user", detail: "d", age: 3), .denied, by: .user)
+        let byPhone = Fixtures.resolved(Fixtures.decision(203, session: "s-7f3a", headline: "phone", detail: "d", age: 2), .allowed, by: .phone)
+        let base = Fixtures.decision(204, session: "s-7f3a", headline: "expired", detail: "d", age: 1)
+        let expired = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: "Bash",
+            headline: "expired", detail: "d", status: .expired, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil)
+        for (n, record) in [byRule, byUser, byPhone, expired].enumerated() {
+            model.apply(.event(seq: Int64(n + 2), .decisionResolved(record)))
+        }
+        #expect(model.decided.count == 4)
+        #expect(model.decidedRows.map(\.headline) == ["expired", "rule"])
+        #expect(DecidedRowModel(byUser).decidedBy == "you")
+        #expect(DecidedRowModel(byPhone).decidedBy == "you · phone")
     }
 
     @Test func pendingResolutionRestoresTheCard() {
@@ -139,9 +159,15 @@ struct AppModelTests {
         #expect(model.selection.decisionId == Fixtures.id(3))
     }
 
-    @Test func staleSelectionFallsBackToFirstCard() {
+    /// A selected id that no listed card has is never swapped for another card: the keys act
+    /// on nothing until a card is picked (S11 review). `j` / `k` pick from the ends again.
+    @Test func staleSelectionActsOnNoCardUntilOneIsPicked() {
         let model = makeModel()
         model.select(decision: UUID())
+        #expect(model.selectedCard == nil && model.decidableCard == nil)
+        model.moveSelection(by: 1)
+        #expect(model.selectedCard?.id == Fixtures.id(1))
+        model.selection.decisionId = nil
         #expect(model.selectedCard?.id == Fixtures.id(1))
     }
 
@@ -237,7 +263,7 @@ struct AppModelTests {
         let winner = Fixtures.resolved(Fixtures.decisions[0], .denied)
         model.apply(.event(seq: 2, .decisionResolved(winner)))
         #expect(model.decided.first == winner)
-        #expect(model.decidedRows.first?.status == .denied)
+        #expect(model.decidedRows.isEmpty)
         #expect(model.toast?.kind == .conflict)
         #expect(model.toast?.message == "“Push to main” was already denied elsewhere.")
     }
@@ -264,14 +290,28 @@ struct AppModelTests {
         model.dismissToast()
         #expect(model.toast == nil)
         model.apply(.error("y"))
-        await model.autoDismissToast(after: .milliseconds(1))
+        let first = model.toast?.id ?? UUID()
+        await model.autoDismissToast(id: first, after: .milliseconds(1))
         #expect(model.toast == nil)
+    }
+
+    @Test func autoDismissNeverClearsANewerOrAnUndoToast() async {
+        let model = makeModel()
+        model.apply(.error("old"))
+        let old = model.toast?.id ?? UUID()
+        model.apply(.error("new"))
+        await model.autoDismissToast(id: old, after: .milliseconds(1))
+        #expect(model.toast?.message == "new")
+        model.showUndoToast("held", commit: {}, undo: {})
+        await model.autoDismissToast(id: model.toast?.id ?? UUID(), after: .milliseconds(1))
+        #expect(model.toast?.canUndo == true)
     }
 
     @Test func autoDismissStopsWhenCancelled() async {
         let model = makeModel()
         model.apply(.error("y"))
-        let task = Task { await model.autoDismissToast(after: .seconds(60)) }
+        let id = model.toast?.id ?? UUID()
+        let task = Task { await model.autoDismissToast(id: id, after: .seconds(60)) }
         task.cancel()
         await task.value
         #expect(model.toast != nil)
@@ -290,12 +330,17 @@ struct AppModelTests {
         #expect(model.replyDraft.isEmpty)
     }
 
-    @Test func emptyReplyIsNotSent() {
+    /// Return in an empty note field denies without a note (`n`, Return); with no reply
+    /// open it sends nothing.
+    @Test func anEmptyReplyDeniesWithoutANote() {
         let model = makeModel()
-        model.beginReply()
         model.submitReply()
         #expect(sent.all.isEmpty)
-        #expect(model.isReplying)
+        model.beginReply()
+        model.replyDraft = "  \n "
+        model.submitReply()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+        #expect(!model.isReplying)
         model.cancelReply()
         #expect(!model.isReplying)
     }
@@ -315,9 +360,9 @@ struct AppModelTests {
         model.startSession(projectPath: "/p", prompt: "  ")
         model.startSession(projectPath: "/p", prompt: nil)
         #expect(sent.all == [
-            .startSession(projectPath: "/p", prompt: "go"),
-            .startSession(projectPath: "/p", prompt: nil),
-            .startSession(projectPath: "/p", prompt: nil),
+            .startSession(projectPath: "/p", prompt: "go", permissionMode: .rules),
+            .startSession(projectPath: "/p", prompt: nil, permissionMode: .rules),
+            .startSession(projectPath: "/p", prompt: nil, permissionMode: .rules),
         ])
     }
 
@@ -328,27 +373,131 @@ struct AppModelTests {
         model.sendText(sessionId: "nope", text: "x")
         model.interrupt(sessionId: "s-9b10")
         model.interrupt(sessionId: "nope")
-        #expect(sent.all == [
+        #expect(sent.all.map(\.withoutClientId) == [
             .sendText(sessionId: "s-9b10", text: "run the tests"),
             .interrupt(sessionId: "s-9b10"),
         ])
     }
 
-    @Test func sessionDraftIsSentAndCleared() {
+    @Test func interruptSelectedSendsToTheSelectedSession() {
         let model = makeModel()
-        model.submitSessionDraft()
         model.select(session: "s-9b10")
-        model.sessionDraft = "hello"
-        model.submitSessionDraft()
         model.interruptSelected()
-        #expect(sent.all == [.sendText(sessionId: "s-9b10", text: "hello"), .interrupt(sessionId: "s-9b10")])
-        #expect(model.sessionDraft.isEmpty)
+        #expect(sent.all == [.interrupt(sessionId: "s-9b10")])
+    }
+
+    @Test func aLiveTerminalTakesThePlainKeys() {
+        let model = makeModel()
+        #expect(!model.showsLiveTerminal)
+        model.show(.sessions)
+        #expect(!model.showsLiveTerminal)
+        // No session picked yet: there is no live view to open.
+        #expect(!model.handle(KeyInput(key: "o", modifiers: [])))
+        model.select(session: "s-9b10")
+        // The conversation pane is the app's: plain keys work, no terminal is live.
+        #expect(!model.showsLiveTerminal)
+        model.isComposerFocused = false
+        #expect(model.handle(KeyInput(key: "o", modifiers: [])))
+        model.handToTerminal()
+        #expect(model.showsLiveTerminal)
+        // Plain keys are left for the terminal and the input; ⌘-shortcuts still work.
+        #expect(!model.handle(KeyInput(key: "j", modifiers: [])))
+        #expect(model.handle(KeyInput(key: "1", modifiers: .command)))
+        #expect(model.selection.area == .inbox)
+        #expect(!model.showsLiveTerminal)
+    }
+
+    @Test func endingASessionAsksFirstThenRetiresIt() {
+        let model = makeModel()
+        model.requestEndSelected()
+        #expect(model.endingSessionId == nil)
+        model.select(session: "s-9b10")
+        model.requestEndSelected()
+        #expect(model.endingSessionId == "s-9b10")
+        #expect(sent.all.isEmpty)
+        model.cancelEnd()
+        #expect(model.endingSessionId == nil)
+        model.requestEndSelected()
+        model.confirmEnd()
+        #expect(sent.all == [.retire(sessionId: "s-9b10")])
+        #expect(model.endingSessionId == nil)
+        // Nothing asked: confirming does nothing. Unknown ids are never sent.
+        model.confirmEnd()
+        model.retire(sessionId: "nope")
+        #expect(sent.all.count == 1)
+    }
+
+    @Test func confirmingEndsOnlyTheSessionStillShown() {
+        let model = makeModel()
+        model.select(session: "s-9b10")
+        model.requestEndSelected()
+        model.select(session: "s-7f3a")
+        model.confirmEnd()
+        #expect(sent.all.isEmpty)
+        #expect(model.endingSessionId == nil)
+    }
+
+    @Test func aSessionYouStartOpensWhenItAppears() {
+        let model = makeModel()
+        model.startSession(projectPath: "/p/atelier", prompt: "go")
+        // Someone else's new session in another project: not opened, still waiting.
+        let other = SessionInfo(id: "s-new-1", name: "docs-0001", projectPath: "/p/docs", status: .working, lastActivity: Fixtures.now, task: nil)
+        model.apply(.event(seq: 10, .sessionUpdated(other)))
+        #expect(model.selection.sessionId != "s-new-1")
+        let mine = SessionInfo(id: "s-new-2", name: "atelier-0002", projectPath: "/p/atelier", status: .working, lastActivity: Fixtures.now, task: "go")
+        model.apply(.event(seq: 11, .sessionUpdated(mine)))
+        #expect(model.selection.area == .sessions)
+        #expect(model.selection.sessionId == "s-new-2")
+        // Only once: a later update or another new session doesn't move you.
+        model.show(.inbox)
+        model.apply(.event(seq: 12, .sessionUpdated(mine)))
+        let again = SessionInfo(id: "s-new-3", name: "atelier-0003", projectPath: "/p/atelier", status: .working, lastActivity: Fixtures.now, task: nil)
+        model.apply(.event(seq: 13, .sessionUpdated(again)))
+        #expect(model.selection.area == .inbox)
+    }
+
+    @Test func aSessionThatAppearsTooLateIsNotOpened() {
+        let clock = TestClock()
+        let model = AppModel(now: Fixtures.now, clock: { clock.date })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: [], pending: [])))
+        model.startSession(projectPath: "/p/atelier", prompt: nil)
+        clock.advance(AppModel.startOpenWindow + 1)
+        let late = SessionInfo(id: "s-late", name: "atelier-0009", projectPath: "/p/atelier", status: .working, lastActivity: clock.date, task: nil)
+        model.apply(.event(seq: 2, .sessionUpdated(late)))
+        #expect(model.selection.area == .inbox)
+    }
+
+    @Test func supervisorMessagesAreIgnoredForNow() {
+        let model = makeModel()
+        let before = model.sessionRows
+        model.apply(.newSessionDraft(projectPath: "/p", prompt: "x"))
+        #expect(model.sessionRows == before)
     }
 
     @Test func interruptSelectedNeedsASession() {
         let model = makeModel()
         model.interruptSelected()
         #expect(sent.all.isEmpty)
+    }
+
+    @Test func interruptConfirmsWithAToast() {
+        let model = makeModel()
+        model.interrupt(sessionId: "nope")
+        #expect(model.toast == nil)
+        model.interrupt(sessionId: "s-9b10")
+        let name = try? #require(model.sessions.first { $0.id == "s-9b10" }?.name)
+        #expect(model.toast?.kind == .info)
+        #expect(model.toast?.message == "Interrupt sent to " + (name ?? "?"))
+    }
+
+    @Test(arguments: [
+        (SessionStatus.working, true), (.waitingOnMe, true), (.idle, false), (.done, false),
+        (.errored, false), (.unknown, false),
+    ])
+    func onlyAWorkingOrWaitingSessionCanBeInterrupted(status: SessionStatus, expected: Bool) {
+        let info = SessionInfo(id: "s", name: "n", projectPath: "/p", status: status, lastActivity: Date(), task: nil)
+        #expect(SessionRowModel(info).canInterrupt == expected)
     }
 
     @Test func newSessionFlow() {
@@ -362,11 +511,12 @@ struct AppModelTests {
         model.apply(.projects(Fixtures.projects))
         model.cancelNewSession()
         model.beginNewSession()
-        #expect(sent.all == [.listProjects])
+        // Asked again every time: a source added meanwhile adds projects (W4-ROOTS).
+        #expect(sent.all == [.listProjects, .listProjects])
         #expect(model.newSessionProjectPath == "/Users/me/code/atelier")
         model.newSessionPrompt = "Polish the grid"
         model.submitNewSession()
-        #expect(sent.all.last == .startSession(projectPath: "/Users/me/code/atelier", prompt: "Polish the grid"))
+        #expect(sent.all.last == .startSession(projectPath: "/Users/me/code/atelier", prompt: "Polish the grid", permissionMode: .rules))
         #expect(!model.isComposingSession)
         #expect(model.newSessionPrompt.isEmpty)
     }
@@ -416,12 +566,14 @@ struct AppModelTests {
         let revealed = CardText.reveal(huge, maxLength: 10)
         #expect(revealed.truncated)
         #expect(revealed.text.count == 10)
-        // Spacing marks are visible and extend one grapheme: still truncated.
+        // Spacing marks past three per base are shown as tokens, so they no longer extend
+        // one grapheme: the text is cut at 10 Characters, after the first token.
         let combining = "\u{0915}" + String(repeating: "\u{0903}", count: 100)
         let marks = CardText.reveal(combining, maxLength: 10)
         #expect(marks.truncated)
-        #expect(marks.text.hasSuffix("…"))
-        #expect(marks.text.count < 10)
+        #expect(marks.hadHiddenCharacters)
+        #expect(marks.text == "\u{0915}" + String(repeating: "\u{0903}", count: 3) + "\\u{0903}" + "…")
+        #expect(marks.text.count == 10)
         #expect(CardText.plain(huge, maxLength: 5).count == 5)
     }
 
@@ -447,9 +599,7 @@ struct AppModelTests {
     @Test func clockTicksUntilCancelled() async {
         let model = AppModel(now: .distantPast)
         let task = Task { await model.runClock(interval: .milliseconds(1)) }
-        while model.now == .distantPast {
-            await Task.yield()
-        }
+        _ = await eventually { model.now != .distantPast }
         task.cancel()
         await task.value
         #expect(model.now > .distantPast)

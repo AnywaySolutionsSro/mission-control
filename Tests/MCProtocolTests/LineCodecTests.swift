@@ -19,6 +19,8 @@ import Testing
         .startSession(projectPath: "/p", prompt: nil),
         .startSession(projectPath: "/p", prompt: "go"),
         .sendText(sessionId: "s-1", text: "hi\n"),
+        .sendNow(sessionId: "s-1", text: "now"),
+        .sendNow(sessionId: "s-1", text: ""),
         .interrupt(sessionId: "s-1"),
         .retire(sessionId: "s-1"),
         .listProjects,
@@ -51,46 +53,6 @@ import Testing
     @Test func decidedByUserRoundTrips() throws {
         try roundTrip(DecidedBy.user)
         try roundTrip(DecidedBy.rule("x"))
-    }
-
-    @Test func hookTypesRoundTrip() throws {
-        let envelope = HookEnvelope(
-            kind: .permissionRequest,
-            sessionId: "s-1",
-            requestId: UUID(uuidString: "AAAAAAAA-2222-3333-4444-555555555555")!,
-            payload: .object(["tool_name": .string("Bash")])
-        )
-        let decoded = try LineCodec.decode(HookEnvelope.self, from: LineCodec.encode(envelope))
-        #expect(decoded.kind == .permissionRequest)
-        #expect(decoded.sessionId == "s-1")
-        #expect(decoded.requestId == envelope.requestId)
-        #expect(decoded.payload == envelope.payload)
-
-        for kind in [HookKind.notification, .stop, .stopFailure] {
-            #expect(try LineCodec.decode(HookKind.self, from: LineCodec.encode(kind)) == kind)
-        }
-
-        let reply = HookReply(verdict: .deny, message: "nope")
-        let decodedReply = try LineCodec.decode(HookReply.self, from: LineCodec.encode(reply))
-        #expect(decodedReply.verdict == .deny)
-        #expect(decodedReply.message == "nope")
-
-        let noDecision = try LineCodec.decode(HookReply.self, from: Data("{}\n".utf8))
-        #expect(noDecision.verdict == nil)
-        #expect(noDecision.message == nil)
-        #expect(noDecision.requestId == nil)
-    }
-
-    @Test func hookReplyCarriesTheRequestId() throws {
-        let id = UUID(uuidString: "BBBBBBBB-2222-3333-4444-555555555555")!
-        let reply = HookReply(verdict: .allow, message: nil, requestId: id)
-        let line = try LineCodec.encode(reply)
-        #expect(String(decoding: line, as: UTF8.self)
-            == #"{"requestId":"BBBBBBBB-2222-3333-4444-555555555555","verdict":"allow"}"# + "\n")
-        let decoded = try LineCodec.decode(HookReply.self, from: line)
-        #expect(decoded.requestId == id)
-        #expect(decoded.verdict == .allow)
-        #expect(HookReply(verdict: .deny, message: "m").requestId == nil)
     }
 
     @Test func statusesRoundTrip() throws {
@@ -150,9 +112,6 @@ import Testing
         #expect(try LineCodec.decode(SessionStatus.self, from: Data(#""sleeping""#.utf8)) == .unknown)
         #expect(throws: (any Error).self) {
             try LineCodec.decode(Verdict.self, from: Data(#""maybe""#.utf8))
-        }
-        #expect(throws: (any Error).self) {
-            try LineCodec.decode(HookKind.self, from: Data(#""preToolUse""#.utf8))
         }
     }
 

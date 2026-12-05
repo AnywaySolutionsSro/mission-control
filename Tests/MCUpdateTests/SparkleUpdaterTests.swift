@@ -126,6 +126,11 @@ struct SparkleUpdaterTests {
         #expect(!updater.updater.automaticallyDownloadsUpdates)
         #expect(!updater.updater.allowsAutomaticUpdates)
         #expect(updater.updater.updateCheckInterval == 86400)
+        // Settings turns the daily check off and on again through Sparkle.
+        updater.automaticallyChecksForUpdates = false
+        #expect(!updater.updater.automaticallyChecksForUpdates)
+        updater.automaticallyChecksForUpdates = true
+        #expect(updater.updater.automaticallyChecksForUpdates)
         // Sparkle starts its cycle on the next main-queue turn; the seeded last-check time
         // puts the first check a day away, so no check is even attempted.
         try await Task.sleep(for: .milliseconds(500))

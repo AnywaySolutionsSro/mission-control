@@ -1,7 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// "Decided for you": what rules and other clients decided, newest first, with why.
+/// "Decided for you": what rules decided and what expired, newest first, with why. The
+/// user's own decisions (in the app or from the phone) are not listed.
 struct DecidedFeed: View {
     @Bindable var model: AppModel
 
@@ -51,9 +52,13 @@ struct DecidedRow: View {
             .lineLimit(1)
             Spacer(minLength: Metrics.md)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(verbatim: outcome.label + " · " + row.decidedBy)
-                    .font(Typography.small.weight(.semibold))
-                    .foregroundStyle(Palette.textSecondary)
+                HStack(spacing: Metrics.xs) {
+                    Text(verbatim: outcome.label)
+                        .foregroundStyle(outcome.tone.foreground)
+                    Text(verbatim: "· " + row.decidedBy)
+                        .foregroundStyle(Palette.textSecondary)
+                }
+                .font(Typography.small.weight(.semibold))
                 AgeText(model: model, since: row.decidedAt)
                     .font(Typography.numeric)
                     .foregroundStyle(Palette.textTertiary)
@@ -69,7 +74,7 @@ struct DecidedRow: View {
 
     static func outcome(_ status: DecisionStatus) -> (label: String, symbol: String, tone: ChipTone) {
         switch status {
-        case .allowed: ("allowed", "checkmark", .neutral)
+        case .allowed: ("allowed", "checkmark", .success)
         case .denied: ("denied", "xmark", .danger)
         case .expired: ("expired", "clock", .neutral)
         case .pending: ("pending", "hourglass", .neutral)

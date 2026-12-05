@@ -2,11 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "MissionControl",
+    name: "Octopod",
     platforms: [.macOS("26.0")],
     products: [
-        .executable(name: "MissionControl", targets: ["MissionControl"]),
-        .executable(name: "mc-hook", targets: ["mc-hook"]),
+        .executable(name: "Octopod", targets: ["Octopod"]),
+        .executable(name: "mc-relay", targets: ["mc-relay"]),
+        .executable(name: "octopod-agentd", targets: ["octopod-agentd"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.4"),
@@ -18,8 +19,11 @@ let package = Package(
         .target(name: "MCSocket", dependencies: ["MCProtocol"]),
         .target(name: "MCCore", dependencies: ["MCProtocol"]),
         .target(name: "MCHost", dependencies: ["MCProtocol", "MCSocket", "MCCore"]),
-        .target(name: "MCHookKit", dependencies: ["MCProtocol", "MCSocket"]),
         .target(name: "MCClient", dependencies: ["MCProtocol", "MCSocket"]),
+        // G5: the app's own restricted SSH key, host-key pinning and authorized_keys lines.
+        .target(name: "MCAccess", dependencies: ["MCProtocol", "MCHost"]),
+        // G5: the forced command behind the app's key (`mc-relay`).
+        .target(name: "MCRelayKit", dependencies: ["MCProtocol"]),
         .target(name: "MCUpdate", dependencies: [.product(name: "Sparkle", package: "Sparkle")]),
         .target(
             name: "MCUI",
@@ -28,16 +32,21 @@ let package = Package(
                 "MCClient",
                 "MCHost",
                 "MCUpdate",
+                "MCAccess",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]
         ),
-        .executableTarget(name: "MissionControl", dependencies: ["MCUI", "MCHost"]),
-        .executableTarget(name: "mc-hook", dependencies: ["MCHookKit"]),
+        .executableTarget(name: "Octopod", dependencies: ["MCUI", "MCHost"]),
+        .executableTarget(name: "mc-relay", dependencies: ["MCRelayKit"]),
+        // The per-session broker that outlives the app. All logic is in MCHost (`Broker/`).
+        .executableTarget(name: "octopod-agentd", dependencies: ["MCHost"]),
+        .testTarget(name: "MCAccessTests", dependencies: ["MCAccess", "MCHost"]),
+        .testTarget(name: "MCRelayKitTests", dependencies: ["MCRelayKit"]),
         .testTarget(name: "MCProtocolTests", dependencies: ["MCProtocol"]),
         .testTarget(name: "MCSocketTests", dependencies: ["MCSocket"]),
         .testTarget(name: "MCCoreTests", dependencies: ["MCCore"]),
-        .testTarget(name: "MCHostTests", dependencies: ["MCHost"]),
-        .testTarget(name: "MCHookKitTests", dependencies: ["MCHookKit"]),
+        // Fixtures are read from disk by path (#filePath), not bundled.
+        .testTarget(name: "MCHostTests", dependencies: ["MCHost"], exclude: ["Fixtures"]),
         .testTarget(name: "MCClientTests", dependencies: ["MCClient"]),
         .testTarget(
             name: "MCUpdateTests",
@@ -49,9 +58,10 @@ let package = Package(
                 "MCUI",
                 "MCHost",
                 "MCUpdate",
+                "MCAccess",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],
-            exclude: ["__Snapshots__"]
+            exclude: ["__Snapshots__", "Feel/__Snapshots__"]
         ),
     ],
     swiftLanguageModes: [.v6]

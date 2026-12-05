@@ -1,0 +1,159 @@
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCHost
+
+@Suite struct ModelCatalogTests {
+    @Test func claudeTakesItsAliasesFullIdsAndEfforts() {
+        let catalog = ModelCatalog.claude
+        #expect(catalog.validate(model: "opus", effort: "high") == .success(LaunchChoice(model: "opus", effort: "high")))
+        #expect(catalog.validate(model: "opus[1m]", effort: nil) == .success(LaunchChoice(model: "opus[1m]")))
+        #expect(catalog.validate(model: "claude-opus-5-5", effort: "ultracode")
+            == .success(LaunchChoice(model: "claude-opus-5-5", effort: "ultracode")))
+        #expect(catalog.validate(model: "claude-sonnet-5-5[1m]", effort: nil).isSuccess)
+        #expect(catalog.validate(model: "", effort: "") == .success(LaunchChoice()))
+        #expect(catalog.validate(model: nil, effort: "max") == .success(LaunchChoice(effort: "max")))
+    }
+
+    @Test(arguments: ["gpt-6", "claude", "claude-", "Claude-opus", "claude-opus; rm", "--model", "opus\n",
+                      "claude-" + String(repeating: "a", count: 64)])
+    func claudeRefusesAnythingElse(_ model: String) {
+        #expect(ModelCatalog.claude.validate(model: model, effort: nil) == .failure(LifecycleFailure("unknown model")))
+    }
+
+    @Test func effortsMustBeKnown() {
+        #expect(ModelCatalog.claude.validate(model: "opus", effort: "turbo") == .failure(LifecycleFailure("unknown effort")))
+        #expect(ModelCatalog.claude.validate(model: "claude-opus-5-5", effort: "minimal")
+            == .failure(LifecycleFailure("unknown effort")))
+        #expect(ModelCatalog.codexFallback.validate(model: "gpt-6.2-sol", effort: "max")
+            == .failure(LifecycleFailure("unknown effort")))
+        #expect(ModelCatalog.codexFallback.validate(model: "claude-opus-5-5", effort: nil)
+            == .failure(LifecycleFailure("unknown model")))
+    }
+
+    @Test func codexModelsAreReadFromItsCatalog() throws {
+        let json = """
+            {"models":[
+              {"slug":"gpt-6.2-sol","display_name":"GPT‑6.2 \\u001b[31mSol","visibility":"list",
+               "default_reasoning_level":"high",
+               "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"ultra"},{"effort":"BAD"}]},
+              {"slug":"gpt-6.2-sol","visibility":"list","supported_reasoning_levels":["low"]},
+              {"slug":"hidden","visibility":"hide","supported_reasoning_levels":["low"]},
+              {"slug":"Bad Slug","supported_reasoning_levels":["low"]},
+              {"slug":"no-levels","supported_reasoning_levels":[]},
+              {"slug":"plain","supported_reasoning_levels":["medium","weird"],"default_reasoning_level":"max"},
+              7
+            ]}
+            """
+        let catalog = try #require(CodexModelList.parse(Data(json.utf8)))
+        #expect(catalog.models == [
+            AgentModelOption(id: "gpt-6.2-sol", label: "GPT‑6.2 Sol", efforts: ["low", "high", "ultra"], defaultEffort: "high"),
+            AgentModelOption(id: "plain", label: "plain", efforts: ["medium"], defaultEffort: nil),
+        ])
+        #expect(catalog.efforts == ["low", "medium", "high", "ultra"])
+        #expect(catalog.validate(model: "plain", effort: "high") == .failure(LifecycleFailure("unknown effort")))
+        #expect(catalog.validate(model: nil, effort: "ultra").isSuccess)
+        let array = try #require(CodexModelList.parse(Data(#"[{"slug":"a1","supported_reasoning_levels":["low"]}]"#.utf8)))
+        #expect(array.models.map(\.id) == ["a1"])
+    }
+
+    @Test(arguments: ["not json", "{}", "[]", #"{"models":[{"slug":"x"}]}"#])
+    func anUnusableCatalogIsNone(_ text: String) {
+        #expect(CodexModelList.parse(Data(text.utf8)) == nil)
+    }
+
+    @Test func theCuratedListsAreSane() {
+        #expect(ModelCatalog.claude.models.allSatisfy { $0.efforts == ModelCatalog.claudeEfforts })
+        #expect(ModelCatalog.codexFallback.models.allSatisfy { ModelCatalog.isSlug($0.id) })
+        #expect(ModelCatalog.codex([]).efforts.isEmpty)
+        #expect(!ModelCatalog.isSlug(String(repeating: "a", count: 65)))
+    }
+}
+
+extension Result {
+    var isSuccess: Bool {
+        if case .success = self { return true }
+        return false
+    }
+}
+
+@Suite struct ConversationIdTests {
+    @Test func conversationIdsAreLowercaseUUIDs() {
+        #expect(ConversationIndex.conversationId("0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C90") == "0f8e2c1a-6b1d-4c4e-9a37-5d2f1e8b7c90")
+        #expect(ConversationIndex.conversationId("not-a-uuid") == nil)
+        #expect(ConversationIndex.conversationId("{0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C9}") == nil)
+    }
+}
+
+@Suite struct AgentVersionTests {
+    @Test func parsesTheCLIsVersionLines() {
+        #expect(AgentVersion.parse("2.1.332 (Claude Code)")?.description == "2.1.332")
+        #expect(AgentVersion.parse("codex-cli 0.172.0\n")?.description == "0.172.0")
+        #expect(AgentVersion.parse("0.172.0-aarch64-apple-darwin")?.description == "0.172.0")
+        #expect(AgentVersion.parse("v1.2") == nil)
+        #expect(AgentVersion.parse("1.2.3.4") == nil)
+        #expect(AgentVersion.parse("1234567.1.1") == nil)
+        #expect(AgentVersion.parse(String(repeating: "1", count: 5_000)) == nil)
+    }
+
+    @Test func comparesNumerically() throws {
+        let old = try #require(AgentVersion.parse("2.1.99"))
+        let new = try #require(AgentVersion.parse("2.1.332"))
+        #expect(old < new)
+        #expect(!(new < old))
+    }
+}
+
+@Suite struct HostConfigDefaultsTests {
+    private func config(
+        agent: AgentKind? = nil, claude: AgentDefaults? = nil, codex: AgentDefaults? = nil
+    ) -> HostConfig {
+        HostConfig(
+            projectRoots: ["~/code"], ntfy: NtfyConfig(server: URL(string: "https://ntfy.sh")!, topic: "t", enabled: false),
+            claudePath: "/c", tmuxPath: "/t", defaultAgent: agent, claudeDefaults: claude, codexDefaults: codex)
+    }
+
+    @Test func anOlderConfigHasNoDefaults() throws {
+        let json = #"{"projectRoots":["~/code"],"ntfy":{"server":"https://ntfy.sh","topic":"t","enabled":false},"claudePath":"/c","tmuxPath":"/t"}"#
+        let decoded = try JSONDecoder().decode(HostConfig.self, from: Data(json.utf8))
+        #expect(decoded.defaultAgent == nil)
+        #expect(decoded.defaults(for: .claude) == AgentDefaults())
+        try decoded.validate()
+    }
+
+    @Test func defaultsRoundTripAndValidate() throws {
+        let value = config(agent: .codex, claude: AgentDefaults(model: "opus[1m]", effort: "high"), codex: AgentDefaults(model: "gpt-6.2-sol"))
+        try value.validate()
+        let decoded = try JSONDecoder().decode(HostConfig.self, from: JSONEncoder().encode(value))
+        #expect(decoded == value)
+        #expect(decoded.defaults(for: .codex) == AgentDefaults(model: "gpt-6.2-sol"))
+        #expect(decoded.defaults(for: .claude).effort == "high")
+    }
+
+    @Test func badDefaultsAreRefused() {
+        #expect(throws: HostConfigError.invalidDefault("defaultAgent")) { try config(agent: .unknown).validate() }
+        #expect(throws: HostConfigError.invalidDefault("model")) {
+            try config(claude: AgentDefaults(model: "opus; rm -rf")).validate()
+        }
+        #expect(throws: HostConfigError.invalidDefault("effort")) {
+            try config(codex: AgentDefaults(effort: "")).validate()
+        }
+    }
+}
+
+@Suite struct BoundedFileTests {
+    @Test func readsOnlySmallRegularFiles() throws {
+        let dir = realTemporaryDirectory() + "/mc-bf-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("hello".utf8).write(to: URL(fileURLWithPath: dir + "/a"))
+        try FileManager.default.createSymbolicLink(atPath: dir + "/link", withDestinationPath: dir + "/a")
+        #expect(BoundedFile.read(dir + "/a", limit: 5) == Data("hello".utf8))
+        #expect(BoundedFile.read(dir + "/a", limit: 4) == nil)
+        #expect(BoundedFile.read(dir + "/link", limit: 10) == nil)
+        #expect(BoundedFile.read(dir, limit: 10) == nil)
+        #expect(BoundedFile.head(dir + "/a", limit: 2) == Data("he".utf8))
+        #expect(BoundedFile.head(dir + "/link", limit: 2) == nil)
+        #expect(BoundedFile.head(dir, limit: 2) == nil)
+    }
+}

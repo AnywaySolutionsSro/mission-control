@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AI Mission Control app icon, variation C: a minimal geometric octopus, a half-disc head
+     with a slit visor, six traces fanning out radially to square vias. Flat. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#22262D" stroke-width="4"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="26" stroke-linecap="square" stroke-linejoin="miter">
+    <polyline points="480,540 480,800"/>
+    <polyline points="544,540 544,800"/>
+    <polyline points="416,540 416,600 336,680 336,800"/>
+    <polyline points="608,540 608,600 688,680 688,800"/>
+    <polyline points="352,520 232,640 232,760"/>
+    <polyline points="672,520 792,640 792,760"/>
+  </g>
+  <g fill="#121519" stroke="#6AA6FF" stroke-width="16">
+    <rect x="456" y="800" width="48" height="48"/><rect x="520" y="800" width="48" height="48"/>
+    <rect x="312" y="800" width="48" height="48"/><rect x="664" y="800" width="48" height="48"/>
+    <rect x="208" y="760" width="48" height="48"/><rect x="768" y="760" width="48" height="48"/>
+  </g>
+  <path d="M292,540 A220,220 0 0 1 732,540 Z" fill="#2B3038"/>
+  <rect x="292" y="540" width="440" height="20" fill="#3A414C"/>
+  <rect x="352" y="420" width="320" height="44" rx="22" fill="#0A0C10"/>
+  <rect x="380" y="432" width="264" height="20" rx="10" fill="#6AA6FF"/>
+</svg>

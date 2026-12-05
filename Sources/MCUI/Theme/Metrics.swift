@@ -13,11 +13,21 @@ public enum Metrics {
     public static let windowInset: CGFloat = 10
     public static let contentInset: CGFloat = 28
     public static let sidebarWidth: CGFloat = 232
+    /// The collapsed sidebar: one column of icons.
+    public static let sidebarRailWidth: CGFloat = 68
+    /// An icon tile in the rail (the rail less its padding).
+    public static let sidebarRailItem: CGFloat = sidebarRailWidth - 2 * md
+    /// The icon column, the same in the rail and the full sidebar.
+    public static let sidebarIconWidth: CGFloat = 20
     public static let sessionListWidth: CGFloat = 300
     public static let sheetWidth: CGFloat = 460
     public static let menuBarWidth: CGFloat = 340
 
     public static let panelRadius: CGFloat = 20
+    /// The session view's big flat layers: rail, Now card, composer.
+    public static let layerRadius: CGFloat = 22
+    /// The bubble corner that points at its speaker.
+    public static let bubbleTailRadius: CGFloat = 6
     public static let cardRadius: CGFloat = 16
     public static let tileRadius: CGFloat = 12
     public static let wellRadius: CGFloat = 9

@@ -21,15 +21,14 @@ private func mode(_ path: String) throws -> Int {
     @Test func layoutUsesTheFixedNames() {
         let paths = HostPaths(root: URL(fileURLWithPath: "/tmp/mc-root"))
         #expect(paths.controlSocket.path == "/tmp/mc-root/control.sock")
-        #expect(paths.hookSocket.path == "/tmp/mc-root/hook.sock")
         #expect(paths.database.path == "/tmp/mc-root/mission-control.sqlite")
-        #expect(paths.settingsDir.path == "/tmp/mc-root/settings")
+        #expect(paths.installedRelay.path == "/tmp/mc-root/bin/mc-relay")
         #expect(paths.config.path == "/tmp/mc-root/config.json")
     }
 
-    @Test func standardIsApplicationSupportMissionControl() {
+    @Test func standardIsApplicationSupportOctopod() {
         let root = HostPaths.standard().root.path
-        #expect(root.hasSuffix("/Library/Application Support/MissionControl"))
+        #expect(root.hasSuffix("/Library/Application Support/Octopod"))
     }
 
     @Test func prepareCreatesPrivateDirectories() throws {
@@ -38,7 +37,8 @@ private func mode(_ path: String) throws -> Int {
         let paths = HostPaths(root: base.appendingPathComponent("root"))
         try paths.prepare()
         #expect(try mode(paths.root.path) == 0o700)
-        #expect(try mode(paths.settingsDir.path) == 0o700)
+        // Nothing but the root: no settings folder for sessions any more.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: paths.root.path).isEmpty)
         // Idempotent on directories that are already ours and private.
         try paths.prepare()
     }
@@ -73,38 +73,6 @@ private func mode(_ path: String) throws -> Int {
         try Data().write(to: file)
         let root = file.appendingPathComponent("inside")
         #expect(throws: HostPathsError.insecureDirectory(root.path)) { try HostPaths(root: root).prepare() }
-    }
-
-    @Test func writeSettingsCreatesAPrivateFileOnce() throws {
-        let base = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let paths = HostPaths(root: base.appendingPathComponent("root"))
-        try paths.prepare()
-        let url = try paths.writeSettings(Data("{}".utf8), sessionId: "abc")
-        #expect(url == paths.settingsDir.appendingPathComponent("abc.json"))
-        #expect(try Data(contentsOf: url) == Data("{}".utf8))
-        #expect(try mode(url.path) == 0o600)
-        // Never follows or overwrites an existing file.
-        #expect(throws: HostPathsError.self) { try paths.writeSettings(Data("{}".utf8), sessionId: "abc") }
-    }
-
-    @Test func writeSettingsRefusesUnsafeIds() throws {
-        let paths = HostPaths(root: URL(fileURLWithPath: "/tmp/never-used"))
-        for id in ["", "../x", "a/b", ".hidden", String(repeating: "a", count: 200)] {
-            #expect(throws: HostPathsError.invalidSessionId) { try paths.writeSettings(Data(), sessionId: id) }
-        }
-    }
-
-    @Test func removeSettingsIgnoresMissingFiles() throws {
-        let base = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let paths = HostPaths(root: base.appendingPathComponent("root"))
-        try paths.prepare()
-        let url = try paths.writeSettings(Data("{}".utf8), sessionId: "gone")
-        paths.removeSettings(sessionId: "gone")
-        #expect(!FileManager.default.fileExists(atPath: url.path))
-        paths.removeSettings(sessionId: "gone")
-        paths.removeSettings(sessionId: "../escape")
     }
 
     @Test func writeAllReportsAStalledWrite() throws {
@@ -232,6 +200,18 @@ private func mode(_ path: String) throws -> Int {
         #expect(FileManager.default.fileExists(atPath: url.path))
         let again = try HostConfig.loadOrCreate(at: url, home: home) { _ in false }
         #expect(again == created)
+    }
+
+    @Test func aLoadedConfigWithoutCodexGetsTheFirstOneFoundAndKeepsIt() throws {
+        let base = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let url = base.appendingPathComponent("config.json")
+        try HostConfig(projectRoots: ["~/code"], ntfy: NtfyConfig(topic: "t"), claudePath: "/c", tmuxPath: "/t").save(to: url)
+        let codex = try #require(HostConfig.locateCodex(home: home) { _ in true })
+        let loaded = try HostConfig.loadOrCreate(at: url, home: home) { $0 == codex }
+        #expect(loaded.codexPath == codex)
+        // Saved: the next start reads it, and looks for nothing.
+        #expect(try HostConfig.loadOrCreate(at: url, home: home) { _ in false }.codexPath == codex)
     }
 
     @Test func saveRefusesToReplaceADirectory() throws {

@@ -32,7 +32,7 @@ public enum UpdateConfigurationError: Error, Equatable, Sendable {
 /// is HTTPS, and that nothing is ever installed without asking.
 public struct UpdateConfiguration: Equatable, Sendable {
     public static let feedURL = URL(
-        string: "https://github.com/AnywaySolutionsSro/mission-control/releases/latest/download/appcast.xml"
+        string: "https://github.com/AnywaySolutionsSro/octopod/releases/latest/download/appcast.xml"
     )!
     public static let checkInterval = 86400
     /// What build-app.sh replaces with `MC_SPARKLE_PUBLIC_KEY`.

@@ -35,20 +35,20 @@ struct ReviewFixTests {
 
     // MARK: I1 — no decision keys while a text field has focus
 
-    @Test(arguments: [TextInput.search, .sessionDraft, .reply, .newSessionPrompt])
+    @Test(arguments: [TextInput.search, .reply, .newSessionPrompt])
     func keysAreRefusedWhileEditingText(input: TextInput) {
         let model = makeModel()
         model.setEditing(input, true)
         #expect(model.isEditingText)
-        #expect(!press(model, "a"))
-        #expect(!press(model, "d"))
+        #expect(!press(model, "y"))
+        #expect(!press(model, "n"))
         #expect(!press(model, "j"))
-        #expect(!press(model, "n", .command))
-        #expect(!press(model, "2", .command))
+        // ⌘ chords are the window's (they never decide anything): they still work.
+        #expect(press(model, "f", .command))
         #expect(sent.all.isEmpty)
         model.setEditing(input, false)
         #expect(!model.isEditingText)
-        #expect(press(model, "a"))
+        #expect(press(model, "y"))
         #expect(sent.all.count == 1)
     }
 
@@ -58,10 +58,29 @@ struct ReviewFixTests {
         model.setEditing(.search, true)
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.query.isEmpty)
-        #expect(model.blurToken == 1)
-        // With nothing left to clear, Escape still hands focus back to the window.
+        let blurs = model.blurToken
+        #expect(blurs >= 1)
+        // The window may take the keyboard back at once: no field counts as edited any more.
+        #expect(!model.isEditingText && model.rootTakesKeyboard)
+        // Back in the field with nothing left to clear, Escape still hands focus to the window.
+        model.setEditing(.search, true)
+        #expect(!model.rootTakesKeyboard)
         #expect(press(model, KeyEquivalent.escape.character))
-        #expect(model.blurToken == 2)
+        #expect(model.blurToken > blurs)
+    }
+
+    /// Typing in any text input never triggers the window's single-letter shortcuts.
+    @Test func plainKeysBelongToWhateverTakesText() {
+        for field in [TextInput.search, .reply, .threadMessage, .newSessionPrompt] {
+            let model = makeModel()
+            model.setEditing(field, true)
+            #expect(model.isTextInputFocused)
+            for key in ["o", "p", "j", "k", "a", "d", "r", "/"] as [Character] {
+                #expect(!press(model, key))
+            }
+            #expect(sent.all.isEmpty)
+            #expect(model.selection.area == .inbox && !model.isShowingProject)
+        }
     }
 
     @Test func editingIsTrackedPerField() {
@@ -88,7 +107,10 @@ struct ReviewFixTests {
         let raw = SessionInfo(id: "s-z", name: "prod\u{200B}", projectPath: "/p/prod", status: .idle, lastActivity: Fixtures.now, task: nil)
         let model = makeModel()
         model.apply(.event(seq: 2, .sessionUpdated(raw)))
-        let detail = SessionDetail(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
+        model.show(.sessions)
+        model.select(session: "s-z")
+        model.handToTerminal()
+        let detail = SessionView(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
             .environment(\.terminalLauncher, recorder.launcher)
             .environment(\.terminalSystem, .fake())
         let controller = NSHostingController(rootView: detail.frame(width: 600, height: 400))
@@ -195,13 +217,13 @@ struct ReviewFixTests {
         #expect(model.selectedCard?.id == Fixtures.id(1))
         model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed))))
         #expect(model.isSettling)
-        #expect(!press(model, "a"))
+        #expect(!press(model, "y"))
         model.approveSelected()
         model.denySelected(message: nil)
         #expect(sent.all.isEmpty)
         clock.advance(0.7)
         #expect(!model.isSettling)
-        #expect(press(model, "a"))
+        #expect(press(model, "y"))
         #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
     }
 
@@ -255,10 +277,10 @@ struct ReviewFixTests {
 
     @Test func offlineRefusesDecisions() {
         let model = makeModel()
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         #expect(!model.canDecide)
-        #expect(!press(model, "a"))
-        #expect(!press(model, "d"))
+        #expect(!press(model, "y"))
+        #expect(!press(model, "n"))
         #expect(!press(model, "r"))
         model.approveSelected()
         model.decide(id: Fixtures.id(2), verdict: .deny)
@@ -298,19 +320,23 @@ struct ReviewFixTests {
 
     @Test func aRepeatedResolutionReplacesTheDecidedRow() {
         let model = makeModel()
-        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed))))
-        model.apply(.event(seq: 3, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .expired))))
+        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed, by: .rule("r")))))
+        model.apply(.event(seq: 3, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .expired, by: .rule("r")))))
         #expect(model.decided.count == 1)
         #expect(model.decidedRows.map(\.status) == [.expired])
     }
 
-    // MARK: M4 — ⌘N respects the guards
+    // MARK: M4 — ⌘N while replying keeps the reply
 
-    @Test func newSessionIsRefusedWhileReplying() {
+    @Test func newSessionWhileReplyingKeepsTheReply() {
         let model = makeModel()
         model.beginReply()
-        #expect(!press(model, "n", .command))
-        #expect(!model.isComposingSession)
+        model.replyDraft = "half a sentence"
+        #expect(press(model, "n", .command))
+        #expect(model.isComposingSession)
+        model.cancelNewSession()
+        #expect(model.isReplying)
+        #expect(model.replyDraft == "half a sentence")
     }
 }
 

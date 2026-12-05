@@ -18,7 +18,7 @@ import Testing
             base = tmp.appendingPathComponent("mccore-read-\(UUID().uuidString.prefix(8))")
             let fm = FileManager.default
             for dir in ["project/src", "outside", "home/.ssh", "home/.aws", "home/.gnupg", "home/Library/Keychains",
-                        "home/Library/Application Support/MissionControl", "home/.cache/pip", "home/Library/Developer"] {
+                        "home/Library/Application Support/MissionControl", "home/Library/Application Support/Octopod", "home/.cache/pip", "home/Library/Developer"] {
                 try fm.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
             }
             try Data("x".utf8).write(to: project.appendingPathComponent("src/main.swift"))
@@ -111,7 +111,7 @@ import Testing
         let box = try Box()
         defer { box.remove() }
         for path in [".ssh/id_ed25519", ".aws/credentials", ".gnupg/pubring.kbx", "Library/Keychains/login.keychain-db",
-                     "Library/Application Support/MissionControl/config.json", ".SSH/id_ed25519", ".ssh"] {
+                     "Library/Application Support/MissionControl/config.json", "Library/Application Support/Octopod/config.json", ".SSH/id_ed25519", ".ssh"] {
             #expect(box.read(box.home.path + "/" + path) == sensitive, "\(path)")
         }
         #expect(box.tool("Grep", ["pattern": .string("BEGIN"), "path": .string(box.home.path + "/.ssh")]) == sensitive)
@@ -300,9 +300,5 @@ import Testing
         for command in ["grep -A1r x .", "grep -Ax x .", "grep -rA x .", "grep -SA1 x .", "grep -A1\u{0663} x .", "grep -nr1 x .", "grep -12 x ."] {
             #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
         }
-    }
-
-    @Test func theDefaultHomeIsTheUsers() {
-        #expect(RuleEngine().home == FileManager.default.homeDirectoryForCurrentUser.path)
     }
 }

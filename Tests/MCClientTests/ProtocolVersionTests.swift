@@ -18,7 +18,7 @@ import Testing
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         #expect(await states.next(2) == [.connecting, .connected])
-        #expect(try channel.sent == [.hello(cursor: nil, protocolVersion: ProtocolVersion.current)])
+        #expect(try channel.sent == [.hello(cursor: nil, protocolVersion: ProtocolVersion.current, features: ClientFeature.announced)])
         await connection.stop()
     }
 
@@ -31,7 +31,7 @@ import Testing
         await connection.start()
         try channel.serve(.event(seq: 1, .snapshot(sessions: [], pending: [], resolved: [], protocolVersion: newer)))
         #expect(await states.next(2) == [.connecting, .failed(HostConnection.updateMessage)])
-        #expect(HostConnection.updateMessage == "Update Mission Control on this Mac")
+        #expect(HostConnection.updateMessage == "Update Octopod on this Mac")
         await connection.stop()
         #expect(await states.next() == nil)
         #expect(await script.calls == 1)

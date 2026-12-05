@@ -1,0 +1,116 @@
+{
+ "commands": [
+  {
+   "name": "example-skill",
+   "description": "An example skill. (user)",
+   "argumentHint": ""
+  },
+  {
+   "name": "compact",
+   "description": "Free up context by summarizing the conversation so far",
+   "argumentHint": "<optional custom summarization instructions>",
+   "builtin": true
+  },
+  {
+   "name": "example-plugin:example-skill",
+   "description": "(example-plugin) An example plugin skill.",
+   "argumentHint": "",
+   "aliases": [
+    "example-alias"
+   ]
+  }
+ ],
+ "agents": [
+  {
+   "name": "example-agent",
+   "description": "An example agent.",
+   "model": "opus"
+  },
+  {
+   "name": "example-agent-two",
+   "description": "A second example agent.",
+   "model": "sonnet"
+  }
+ ],
+ "output_style": "default",
+ "available_output_styles": [
+  "default",
+  "Proactive",
+  "Concise",
+  "Explanatory",
+  "Learning"
+ ],
+ "models": [
+  {
+   "value": "default",
+   "resolvedModel": "claude-opus-5-5",
+   "displayName": "Default (recommended)",
+   "description": "Opus 5.5 · Best for everyday, complex tasks",
+   "supportsEffort": true,
+   "supportedEffortLevels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "supportsAdaptiveThinking": true,
+   "supportsFastMode": true,
+   "supportsAutoMode": true,
+   "supportsThinkingOff": false
+  },
+  {
+   "value": "opus",
+   "resolvedModel": "claude-opus-5-5",
+   "displayName": "Opus 5.5",
+   "description": "For complex work and everyday tasks",
+   "supportsEffort": true,
+   "supportedEffortLevels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "supportsAdaptiveThinking": true,
+   "supportsFastMode": true,
+   "supportsAutoMode": true,
+   "supportsThinkingOff": false
+  }
+ ],
+ "account": {
+  "email": "someone@example.com",
+  "organization": "Example Org",
+  "subscriptionType": "Claude Ultra",
+  "apiProvider": "firstParty"
+ },
+ "pid": 1,
+ "claude_code_version": "2.1.332",
+ "current_permission_mode": "default",
+ "hook_on_failure_supported": true,
+ "hooks_when_unanswered_kept": 0,
+ "other_hook_ask_outranks_host": true,
+ "feedback_mode": {
+  "kind": "post"
+ },
+ "analytics_disabled": false,
+ "sandbox_enabled": false,
+ "remote_control_auto_enable": false,
+ "remote_control_auto_connect_default": false,
+ "remote_control_available": true,
+ "remote_control_auto_on_by_default": false,
+ "ide_rc_auto_enable_gate": true,
+ "fast_mode_state": "off",
+ "fast_mode_disabled_reason": "sdk_opt_in_required",
+ "session_state": "idle",
+ "capabilities": [
+  "ui_surface_v1",
+  "mcp_call_result_not_for_model_v1",
+  "mcp_call_soft_error_result_v1",
+  "mcp_call_check_permissions_v1",
+  "voice_call_talk_line_v1",
+  "ui_pane_widget_v1",
+  "reload_plugins_refuse_if_busy_v1",
+  "get_usage_detached_v1"
+ ]
+}
