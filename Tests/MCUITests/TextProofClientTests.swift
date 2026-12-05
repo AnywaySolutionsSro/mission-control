@@ -47,6 +47,31 @@ struct TextProofClientTests {
         #expect(again.0 == text && again.1 == clientId && again.2 != nil)
     }
 
+    @Test func aProvenMessageKeepsItsMentionsWhenSentAgain() async throws {
+        let signer = FakePresenceSigner()
+        let model = model(signer: signer)
+        let file = Mention(kind: .file, name: "notes.txt", path: "away/notes.txt")
+        #expect(model.sendText(sessionId: Self.id, text: "read @notes.txt", mentions: [file]))
+        let (text, clientId, _) = try #require(lastText)
+        refuse(model, .sendText(sessionId: Self.id, text: text, clientId: clientId))
+        await confirmed(model)
+        guard case .sendText(_, _, _, let mentions, _, let proof) = try #require(sent.all.last) else {
+            Issue.record("no send"); return
+        }
+        #expect(mentions == [file] && proof != nil)
+    }
+
+    @Test func aDeclinedConfirmationMarksTheChipUnproven() async throws {
+        let signer = FakePresenceSigner()
+        signer.declines = true
+        let model = model(signer: signer)
+        #expect(model.sendText(sessionId: Self.id, text: "read @away/notes.txt"))
+        let (text, clientId, _) = try #require(lastText)
+        refuse(model, .sendText(sessionId: Self.id, text: text, clientId: clientId))
+        await confirmed(model)
+        #expect(model.sentInputs.pending(for: Self.id).first?.isUnproven == true)
+    }
+
     @Test func aDeclinedOrKeylessConfirmationSaysItNeedsTouchID() async throws {
         let signer = FakePresenceSigner()
         signer.declines = true

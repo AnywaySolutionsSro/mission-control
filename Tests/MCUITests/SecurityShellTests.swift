@@ -314,6 +314,20 @@ struct RelayRuntimeTests {
         #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
     }
 
+    /// The installed relay is the app's own copy already: nothing is installed and nothing logged.
+    @Test func anUpToDateRelayIsLeftAloneAndNotLogged() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let helpers = try bundle(root, relay: true)
+        try root.paths.installRelay(from: helpers.appendingPathComponent("mc-relay"))
+        let logged = LogBox()
+        let runtime = runtime(root, helpers: helpers, logged: logged)
+        try await runtime.start()
+        runtime.stop()
+        #expect(FileManager.default.isExecutableFile(atPath: root.paths.installedRelay.path))
+        #expect(!logged.lines.withLock { $0.contains { $0.contains("mc-relay") } })
+    }
+
     @Test func aRelayThatCannotBeInstalledIsOnlyLogged() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }

@@ -121,6 +121,17 @@ struct BoundPresenceClientTests {
         #expect(AppModel.attachReason("demo-1") == "type into the Studio terminal “demo-1”")
     }
 
+    @Test func theWindowsTerminalProverAsksTheModelForTheAttachProof() async {
+        let signer = FakePresenceSigner()
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.presenceSigner = signer
+        let prover = TerminalProver.proving(with: model)
+        #expect(await prover.prove("login-claude") == .notNeeded)
+        model.apply(hostFeatures: [.boundPresence])
+        guard case .proof = await prover.prove("login-claude") else { Issue.record("no proof"); return }
+        #expect(signer.signed == [.attach(window: "login-claude")])
+    }
+
     static let system = TerminalSystem.fake(variables: ["PATH": "/usr/bin"], executables: ["/opt/homebrew/bin/tmux"])
     static let proof = PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1, 2, 3]))
 
@@ -202,7 +213,8 @@ struct BoundPresenceClientTests {
             })
             .frame(width: 400, height: 200)
         let controller = NSHostingController(rootView: pane)
-        let window = NSWindow(contentViewController: controller)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = controller
         func settle(_ launches: Int) async {
             for _ in 0..<100 where recorder.commands.count < launches {
                 controller.view.layoutSubtreeIfNeeded()
