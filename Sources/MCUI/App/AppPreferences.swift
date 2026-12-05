@@ -43,6 +43,7 @@ public struct AppPreferences: @unchecked Sendable {
     static let fontSizeKey = "MissionControl.terminalFontSize"
     static let toolStepsKey = "MissionControl.toolSteps"
     static let supervisorGoalsHiddenKey = "MissionControl.supervisorGoalsHidden"
+    static let sessionInspectorShownKey = "MissionControl.sessionInspectorShown"
     /// Also a launch argument: `-MissionControl.performanceDiagnostics YES` (UserDefaults reads
     /// its arguments domain first).
     public static let performanceDiagnosticsKey = "MissionControl.performanceDiagnostics"
@@ -75,6 +76,12 @@ public struct AppPreferences: @unchecked Sendable {
     public var supervisorGoalsHidden: Bool {
         get { defaults.object(forKey: Self.supervisorGoalsHiddenKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.supervisorGoalsHiddenKey) }
+    }
+
+    /// The session inspector's column on a wide window (SES1); shown unless hidden.
+    public var sessionInspectorShown: Bool {
+        get { defaults.object(forKey: Self.sessionInspectorShownKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.sessionInspectorShownKey) }
     }
 
     /// Performance diagnostics (`PerfDiagnostics`); off unless turned on.

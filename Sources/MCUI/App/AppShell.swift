@@ -309,6 +309,9 @@ public final class AppShell {
         model.supervisorPage.useGoalsColumnPreference(collapsed: preferences.supervisorGoalsHidden) {
             preferences.supervisorGoalsHidden = $0
         }
+        model.sessionInspector.useShownPreference(preferences.sessionInspectorShown) {
+            preferences.sessionInspectorShown = $0
+        }
         model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
         undoKeyMonitor = environment.installUndoKey(model)
         // Posted on the main thread just before the app exits; the block runs synchronously.

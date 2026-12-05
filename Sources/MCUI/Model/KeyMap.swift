@@ -193,6 +193,8 @@ public enum KeyIntent: Hashable, Sendable {
     case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
     /// The Supervisor page's goals column (`⌃⌘G`), and its feed on a narrow page (`⌃⌘U`).
     case toggleGoalsColumn, toggleFeedColumn
+    /// The open session's inspector (`⌃⌘I`).
+    case toggleInspector
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
     /// list again, `a` shows the other agent's.
     case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
@@ -221,7 +223,7 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
-        .toggleGoalsColumn, .toggleFeedColumn,
+        .toggleGoalsColumn, .toggleFeedColumn, .toggleInspector,
         .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }

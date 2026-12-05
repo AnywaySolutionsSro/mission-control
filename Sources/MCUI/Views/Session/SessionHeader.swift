@@ -1,9 +1,11 @@
 import MCProtocol
 import SwiftUI
 
-/// The open session's header: name, status, agent, permission mode and Git, the secondary
-/// tools behind "…" (Rename, Open in terminal, the panels, Review changes, Ports, Artifacts),
-/// and End session with its inline confirmation. The Now card carries Interrupt.
+/// The open session's header (SES1): one line with the name and short id, what the agent is
+/// doing, the agent and permission mode, the project and branch, the model and context, and
+/// then Interrupt, the inspector's button, "…" and End session (with its inline
+/// confirmation). It never wraps: what does not fit at the session's width
+/// (`SessionHeaderFit`, decided from the width alone) moves into the "…" menu, as text.
 struct SessionHeader: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
@@ -11,82 +13,81 @@ struct SessionHeader: View {
     let isEnded: Bool
     /// The host runs on this Mac (artifacts are revealed, not downloaded).
     var isLocal = true
+    /// How much of the line fits.
+    var fit: SessionHeaderFit = .full
 
     @Environment(\.renderProbe) private var probe
 
+    /// Between the line's parts.
+    static let spacing: CGFloat = Metrics.sm
+
     var body: some View {
         let _ = probe?.note(.sessionHeader)
-        HStack(alignment: .center, spacing: Metrics.md) {
+        HStack(alignment: .center, spacing: Self.spacing) {
             SessionListToggle(isListShown: model.isSessionListShown, onToggle: model.toggleSessionList)
-            identity
-            Spacer(minLength: Metrics.md)
+            name.layoutPriority(-1)
+            if isEnded {
+                EndedChip()
+                Text(verbatim: Self.subtitle(for: session))
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .layoutPriority(-2)
+            } else {
+                facts
+            }
+            Spacer(minLength: Self.spacing)
             if !isEnded {
                 actions
             }
         }
+        .frame(minHeight: Metrics.controlHeight)
+        .modifier(GitRefresh(model: model.git, target: .session(id: session.id)))
         .task(id: model.endingSessionId) { await model.expireEndConfirmation() }
     }
 
-    private var identity: some View {
-        VStack(alignment: .leading, spacing: Metrics.xxs) {
-            HStack(spacing: Metrics.sm) {
-                // A long name gives way (middle-truncated) before the chips do. A click
-                // names the session; with siblings, its chevron opens the switcher to them.
-                if !isEnded, model.renamingSessionId == session.id {
-                    SessionRenameField(model: model, session: session)
-                } else {
-                    SessionNameSwitcher(
-                        model: model, session: session, siblings: isEnded ? [] : model.siblingSessions,
-                        canRename: !isEnded)
-                }
-                if isEnded {
-                    EndedChip()
-                } else {
-                    StatusChip(row: session).fixedSize()
-                }
-                AgentBadge(agent: session.agent).fixedSize()
-                PermissionBadge(mode: session.permissionMode)
-            }
-            context
-                .font(Typography.secondary)
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(1)
-        }
-        .layoutPriority(-1)
-    }
+    // MARK: Facts
 
-    /// The project's logo and name.
-    private var project: some View {
-        HStack(spacing: Metrics.xs + 1) {
-            ProjectBadge(logos: model.logos, projectPath: session.projectPath, name: session.projectName, size: 14)
-            Text(verbatim: session.projectName)
-        }
-    }
-
-    /// Under the name: the project, its branch (a live session's Git chip) and the task.
-    /// When room is short the task goes first, then the project (the name starts with it).
-    /// The Git facts are kept fresh by the line, once: `ViewThatFits` builds its choices
-    /// again as it measures them, and a refresh in each would ask the host again every time.
-    @ViewBuilder private var context: some View {
-        if isEnded {
-            Text(verbatim: Self.subtitle(for: session)).truncationMode(.tail)
+    /// A long name gives way (truncated) before anything else does. A click names the
+    /// session; with siblings, its chevron opens the switcher to them.
+    @ViewBuilder private var name: some View {
+        if !isEnded, model.renamingSessionId == session.id {
+            SessionRenameField(model: model, session: session)
         } else {
-            let chip = SessionGitChipFace(model: model, sessionId: session.id, projectPath: session.projectPath)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Metrics.sm) {
-                    project
-                    chip
-                    Text(verbatim: session.task)
-                }
-                HStack(spacing: Metrics.sm) {
-                    project
-                    chip
-                }
-                chip
-            }
-            .modifier(GitRefresh(model: model.git, target: .session(id: session.id)))
+            SessionNameSwitcher(
+                model: model, session: session, siblings: isEnded ? [] : model.siblingSessions, canRename: !isEnded)
         }
     }
+
+    @ViewBuilder private var facts: some View {
+        SessionActivityChip(store: model.timelines[session.id], session: session)
+        if fit.showsChips {
+            AgentBadge(agent: session.agent).fixedSize()
+            PermissionBadge(mode: model.chipMode(for: session))
+            RunningAgentsChip(model: model, sessionId: session.id)
+        }
+        if fit.showsProject {
+            HStack(spacing: Metrics.xs + 1) {
+                ProjectBadge(logos: model.logos, projectPath: session.projectPath, name: session.projectName, size: 14)
+                Text(verbatim: session.projectName)
+                    .lineLimit(1)
+            }
+            .font(Typography.secondary)
+            .foregroundStyle(Palette.textSecondary)
+            .fixedSize()
+            SessionGitChipFace(model: model, sessionId: session.id, projectPath: session.projectPath)
+        }
+        if fit.showsModel, let text = Self.modelText(modelName: session.modelName, contextUsed: session.contextUsed) {
+            Text(verbatim: text)
+                .font(Typography.secondary)
+                .foregroundStyle(Palette.textTertiary)
+                .lineLimit(1)
+                .fixedSize()
+                .help("The agent's model and how much of its context window is used")
+        }
+    }
+
+    // MARK: Actions
 
     @ViewBuilder private var actions: some View {
         if model.endingSessionId == session.id {
@@ -110,26 +111,176 @@ struct SessionHeader: View {
             .buttonStyle(PillStyle(kind: .deny))
         } else {
             RestartAction(lifecycle: model.lifecycle(for: session), onRestart: restart)
+            HeaderButton(
+                title: "Interrupt", symbol: "stop.fill", showsTitle: fit.labelsButtons,
+                help: "Stop the agent's current turn (⌘.)", action: model.interruptSelected
+            )
+            .disabled(!session.canInterrupt)
+            InspectorToggle(isShown: model.sessionInspector.placement.isShown, onToggle: toggleInspector)
             // Review changes, Ports and Artifacts; a new one per session, so its watches follow.
-            SessionMoreButton(model: model, session: session, isLocal: isLocal)
+            SessionMoreButton(model: model, session: session, isLocal: isLocal, folded: folded)
                 .id(session.id)
-            Button(action: model.requestEndSelected) {
-                PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
-            }
-            .buttonStyle(PillStyle(kind: .outline))
-            .help("Stop the agent and close the session (⌘E, twice)")
+            HeaderButton(
+                title: "End session", symbol: "xmark.circle", showsTitle: fit.labelsButtons,
+                help: "Stop the agent and close the session (⌘E, twice)", action: model.requestEndSelected)
         }
+    }
+
+    /// What the line left out, for the top of the "…" menu.
+    private var folded: [String] {
+        Self.folded(
+            fit: fit, session: session, mode: model.chipMode(for: session),
+            branch: model.git.info[.session(id: session.id)]?.branch)
     }
 
     func restart() {
         model.restartSession(session.id)
     }
+
+    func toggleInspector() {
+        model.toggleInspector()
+    }
+
+    // MARK: Text
+
     /// Under "End this session?": the keyboard's way to confirm.
     static let endHint = "Press ⌘E again to end"
 
     /// "project · task", or the project alone.
     static func subtitle(for session: SessionRowModel) -> String {
         session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task
+    }
+
+    /// "claude-opus-5-5 · 14% context", or whichever of them is known; nil for neither.
+    static func modelText(modelName: String?, contextUsed: Double?) -> String? {
+        let context = contextUsed.map { "\(Int((min(1, max(0, $0)) * 100).rounded()))% context" }
+        let parts = [modelName, context].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The facts a fit leaves off the line, one line each: "Claude · bypass", "project · main",
+    /// "model · 14% context".
+    static func folded(fit: SessionHeaderFit, session: SessionRowModel, mode: PermissionMode, branch: String?) -> [String] {
+        var lines: [String] = []
+        if !fit.showsChips {
+            let badge = PermissionModeStyle.of(mode).badge
+            lines.append(([AgentBadge.style(for: session.agent).label] + [badge].compactMap { $0 }).joined(separator: " · "))
+        }
+        if !fit.showsProject {
+            lines.append(([session.projectName] + [branch].compactMap { $0 }).joined(separator: " · "))
+        }
+        if !fit.showsModel, let text = modelText(modelName: session.modelName, contextUsed: session.contextUsed) {
+            lines.append(text)
+        }
+        return lines
+    }
+}
+
+/// A header button: its icon and title, or its icon alone when the line is tight (the title
+/// is still its accessibility label and its help).
+struct HeaderButton: View {
+    let title: String
+    let symbol: String
+    let showsTitle: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if showsTitle {
+                PillLabel(title: title, symbol: symbol, key: nil)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .buttonStyle(PillStyle(kind: .outline))
+        .fixedSize()
+        .help(help)
+        .accessibilityLabel(Text(verbatim: title))
+    }
+}
+
+/// What the agent is doing, in the status chip's colours: "idle", or "working · Run the
+/// tests" with the plan's active step, or what runs in the background of an idle session.
+/// Reads the timeline's plan itself, so a new plan redraws only the chip.
+struct SessionActivityChip: View {
+    let store: TimelineStore?
+    let session: SessionRowModel
+
+    static let maxWidth: CGFloat = 260
+
+    var body: some View {
+        let text = Self.text(now: store?.now ?? NowModel(plan: nil), session: session)
+        let style = StatusChip.style(for: session.status, background: session.showsBackground ? session.backgroundTasks.count : 0)
+        Chip(text: text, tone: style.tone, symbol: style.symbol)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            .help(text)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Status: " + text))
+    }
+
+    /// The status, then the plan's active step or the background work when there is one.
+    static func text(now: NowModel, session: SessionRowModel) -> String {
+        let status = StatusChip.style(for: session.status).label
+        if let active = now.activeTitle {
+            return status + " · " + active
+        }
+        if session.showsBackground {
+            return BackgroundWorkView.title(kinds: session.backgroundTasks.map(\.kind)).lowercased()
+        }
+        return status
+    }
+}
+
+/// "2 agents" while subagents or background tasks run; a click opens the Agents view
+/// (⌘⇧A). It reads the conversation's rows, which change with every streamed piece, so only
+/// it redraws for them.
+struct RunningAgentsChip: View {
+    let model: AppModel
+    let sessionId: String
+
+    var body: some View {
+        let count = model.runningAgents(in: sessionId)
+        if count > 0 {
+            Button(action: open) {
+                Chip(text: count == 1 ? "1 agent" : "\(count) agents", tone: .accent, symbol: "person.2")
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(AgentsStrip.text(count))
+        }
+    }
+
+    func open() {
+        model.toggleAgents()
+    }
+}
+
+/// Shows or hides the session's inspector (⌃⌘I).
+struct InspectorToggle: View {
+    let isShown: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: "sidebar.right")
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: Metrics.controlHeight, height: Metrics.controlHeight)
+        }
+        .buttonStyle(IconButtonStyle(isOn: isShown))
+        .help(Self.title(isShown: isShown) + " (⌃⌘I)")
+        .accessibilityLabel(Text(verbatim: Self.title(isShown: isShown)))
+    }
+
+    func toggle() {
+        onToggle()
+    }
+
+    static func title(isShown: Bool) -> String {
+        isShown ? "Hide the inspector" : "Show the inspector"
     }
 }
 

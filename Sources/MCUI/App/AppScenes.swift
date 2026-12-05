@@ -172,6 +172,9 @@ public struct AppCommands: Commands {
             Button("Show or Hide Suggestions", action: actions.toggleFeedColumn)
                 .keyboardShortcut("u", modifiers: [.control, .command])
                 .disabled(!actions.canToggleFeedColumn)
+            Button("Show or Hide Inspector", action: actions.toggleInspector)
+                .keyboardShortcut("i", modifiers: [.control, .command])
+                .disabled(!actions.canToggleInspector)
         }
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
@@ -276,6 +279,9 @@ struct CommandActions {
     var canToggleGoalsColumn: Bool { isRunning && shell.model.canToggleGoalsColumn }
     var canToggleFeedColumn: Bool { isRunning && shell.model.canToggleFeedColumn }
     func toggleFeedColumn() { perform(.toggleFeedColumn) }
+    /// With a session shown on the Sessions page.
+    var canToggleInspector: Bool { isRunning && shell.model.canToggleInspector }
+    func toggleInspector() { perform(.toggleInspector) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

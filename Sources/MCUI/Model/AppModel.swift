@@ -131,6 +131,8 @@ public final class AppModel {
     public let grants = SupervisorGrantsStore()
     /// The Supervisor page (⌘4): its tab, the memory view, a "next step" waiting for the board.
     public let supervisorPage = SupervisorPageStore()
+    /// The open session's inspector, header fit and notices put away (SES1).
+    public let sessionInspector = SessionInspectorStore()
     /// Settings › Supervisor › "Is it helping?", as the host last counted it (`AppModel+Helping`).
     public internal(set) var supervisorHelping: HelpingReport?
     /// A goal's title being typed on the board.

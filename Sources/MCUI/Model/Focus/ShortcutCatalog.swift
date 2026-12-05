@@ -109,6 +109,9 @@ public enum ShortcutCatalog {
         Shortcut(
             "feed-column", KeyInput(key: "u", modifiers: [.control, .command]), "Supervisor page: suggestions (narrow window)",
             .toggleFeedColumn, .anywhere),
+        Shortcut(
+            "session-inspector", KeyInput(key: "i", modifiers: [.control, .command]), "Session inspector",
+            .toggleInspector, .anywhere),
     ] + (0..<KeyIntent.sessionKeys).map { index in
         Shortcut(
             "session-\(index + 1)", KeyInput(key: Character("\(index + 1)"), modifiers: [.option, .command]),
