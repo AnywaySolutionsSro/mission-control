@@ -114,3 +114,11 @@ Added 2026-12-01. Not scheduled.
   - **A log folder that already exists with another mode fails silently.** If `~/Library/Logs/Octopod` has a mode other than 0700, `HostPaths.secureDirectory` refuses it and no file appears (`Sources/MCUI/App/DiagnosticsLog.swift:59`). Show a "can't write" state in Settings, or name the fix in troubleshooting.
   - **A role change keeps writing to the old folder.** The diagnostics writer's folder is fixed when the switch turns on (`AppShell.startDiagnostics`). Rebuild it when the role changes.
   - **`RowHoverTests` relies on SwiftUI internals.** It reads private `State` type names through `Mirror`. It also needs a real hover behaviour test (highlight on enter, clear on exit).
+
+## Follow-ups from the 1.01.00 tasks (2026-12-05)
+
+- **Bug: the reading place drifts after the sessions list hides and shows (FEEL1).** With a tall conversation, the place comes back up to 38 pt off. It reproduces on the branch before SES1, with `PanelMotionTests` in an 890 pt window. SES1 set that test's window to 640 pt to keep the height it was written for; fix the drift, then put the test back at 890 pt.
+- **The composer's chip row overflows at the minimum window (960 pt) with the sessions list shown.** It needs about 530 pt in a 520 pt session, so the column overflows by about 10 pt.
+- **A long table that is still streaming is parsed again in full on each update (TBL1 review M4).** Bounded by the 64 KB source limit, but untested for speed. Benchmark it, and close finished rows as they arrive.
+- **`AppModel.swift` is at 797 lines,** close to the 800 limit. Split it before the next feature adds to it.
+- **LOCK: leaving the app while the Touch ID prompt is up.** macOS cancels the prompt, and on return there is no automatic prompt. It fails safe; live check 3.27 confirms the behaviour on the MacBook before it changes.
