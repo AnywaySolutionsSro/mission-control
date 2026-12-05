@@ -148,6 +148,20 @@ In the MCP servers sheet (see [MCP servers](mcp-servers.md)):
 | ⌘↩ | In the form: show the command. In the confirmation: run it |
 | Escape | Back, or close |
 
+## Table view
+
+In the full table view (a table's **Open** in the conversation):
+
+| Keys | Does |
+|---|---|
+| ↑ ↓ ← → | Move between cells |
+| ⇧↑ ⇧↓ ⇧← ⇧→ | Extend the selection |
+| ⌘A | Select every cell |
+| ⌘C | Copy the selection as TSV (with nothing selected, the whole table) |
+| ⌘F | Filter the rows |
+| Return | Sort by the selected cell's column; again for descending, then off |
+| Escape | Close |
+
 ## New session panel
 
 | Keys | Does |

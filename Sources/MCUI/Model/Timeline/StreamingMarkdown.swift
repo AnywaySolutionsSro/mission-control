@@ -13,7 +13,9 @@ import Synchronization
 /// A block is closed when the parser read nothing at or after the last line to make it:
 /// - a list, when the block after it starts before the last line (a list reads ahead over
 ///   blank lines to the next block's first line);
-/// - any other block, when the line that ended it comes before the last line.
+/// - any other block, when the line that ended it comes before the last line;
+/// - and, when a table follows the block, only once the table's delimiter row (the line
+///   after the table's first) comes before the last line.
 ///
 /// The last line can still grow into anything, so nothing that depends on it is closed.
 ///
@@ -158,7 +160,9 @@ struct StreamingMarkdown {
         var closed = 0
         for (number, span) in parser.spans.enumerated() {
             let next = starts[number + 1]
-            let readTo = parsed[number].isList ? next : span.upperBound
+            // A table that follows was told apart by its delimiter row, the line after `next`.
+            let ahead = number + 1 < parser.spans.count && parsed[number + 1].isTable ? next + 1 : 0
+            let readTo = max(parsed[number].isList ? next : span.upperBound, ahead)
             guard next < parser.lines.count, readTo < last else { break }
             closed = number + 1
         }
@@ -239,5 +243,10 @@ private extension MarkdownBlock {
         case .bulletList, .numberedList: true
         default: false
         }
+    }
+
+    var isTable: Bool {
+        if case .table = self { return true }
+        return false
     }
 }

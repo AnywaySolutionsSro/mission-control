@@ -27,6 +27,7 @@ import Testing
             switch block {
             case .paragraph(let text), .heading(_, let text), .quote(let text): [text]
             case .bulletList(let items), .numberedList(_, let items): items
+            case .table(let table): ([table.header] + table.rows).flatMap { $0.map(\.text) }
             case .code, .rule: []
             }
         }.flatMap { text in text.runs.compactMap(\.link) }
@@ -39,6 +40,7 @@ import Testing
             case .bulletList(let items), .numberedList(_, let items): items.map { String($0.characters) }.joined(separator: "\n")
             case .code(_, let text): text
             case .rule: "---"
+            case .table(let table): ([table.header] + table.rows).map { $0.map(\.plain).joined(separator: " | ") }.joined(separator: "\n")
             }
         }.joined(separator: "\n")
     }

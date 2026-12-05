@@ -31,6 +31,7 @@ struct ShortcutGroup: Equatable, Identifiable {
         case .noteEditor: "Editing a note"
         case .suggestions: "Suggestions"
         case .mcpServers: "MCP servers"
+        case .tableViewer: "Table view"
         }
     }
 
@@ -60,7 +61,7 @@ struct ShortcutGroup: Equatable, Identifiable {
     /// The order of the groups: what works anywhere, then what is nearest the keyboard.
     static let order: [Shortcut.Scope] = [
         .anywhere, .approvalCard, .transient, .composer, .session, .list, .suggestions, .thread, .proposalCard, .board, .briefSheet,
-        .palette, .memory, .noteEditor, .mcpServers,
+        .palette, .memory, .noteEditor, .mcpServers, .tableViewer,
     ]
 
     /// `shortcuts` grouped by scope, in the catalog's order of scopes and rows. With the

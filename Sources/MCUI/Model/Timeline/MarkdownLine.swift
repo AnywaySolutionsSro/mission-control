@@ -2,7 +2,7 @@ import Foundation
 
 /// Classifies single lines of (already sanitized) Markdown for `MarkdownRenderer`.
 /// A small, line-based subset of CommonMark: ATX headings, thematic breaks, block
-/// quotes, bullet and numbered list items, code fences and pipe-table delimiter rows.
+/// quotes, bullet and numbered list items and code fences (pipe tables: `MarkdownTableRow`).
 enum MarkdownLine {
     /// The most indentation a heading, rule or quote may have (CommonMark).
     static let maxIndent = 3
@@ -119,22 +119,5 @@ enum MarkdownLine {
         let allowed = word.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+#._-".contains($0)) }
         guard !word.isEmpty, allowed, word.count <= MarkdownRenderer.Limits.language else { return nil }
         return String(word)
-    }
-
-    /// The cells of a pipe-table row, outer pipes removed.
-    static func cells(_ line: Substring) -> [String] {
-        var row = Substring(trimmed(line))
-        if row.first == "|" { row = row.dropFirst() }
-        if row.last == "|" { row = row.dropLast() }
-        return row.split(separator: "|", omittingEmptySubsequences: false).map { trimmed($0) }
-    }
-
-    /// `| --- | :-: |`: the row under a table's header.
-    static func isDelimiterRow(_ line: Substring) -> Bool {
-        guard line.contains("|") else { return false }
-        return cells(line).allSatisfy { cell in
-            let dashes = cell.drop { $0 == ":" }.reversed().drop { $0 == ":" }
-            return !dashes.isEmpty && dashes.allSatisfy { $0 == "-" }
-        }
     }
 }

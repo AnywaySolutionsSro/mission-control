@@ -60,9 +60,17 @@ enum MarkdownInline {
         return output
     }
 
-    /// Plain text with the same neutralisation (for table cells).
-    static func plainText(_ text: String) -> String {
-        String(render(text).characters)
+    /// The characters that can start inline Markdown, an entity, an autolink or an escape.
+    static let markupCharacters: Set<Character> = ["*", "_", "`", "[", "]", "<", ">", "&", "\\", "!", "~", ":", "@"]
+
+    /// `render` for a table cell: a cell with none of `markupCharacters` and no `www.` (the
+    /// parser links it), as most cells, is only sanitized, which is what `render` makes of
+    /// it, without the parser's cost.
+    static func renderCell(_ text: String) -> AttributedString {
+        guard text.contains(where: markupCharacters.contains) || text.range(of: "www.", options: .caseInsensitive) != nil else {
+            return AttributedString(sanitizeRun(text))
+        }
+        return render(text)
     }
 
     /// A muted line such as the truncation notice.

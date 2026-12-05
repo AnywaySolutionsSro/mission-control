@@ -54,6 +54,10 @@ enum PlanFidelity {
                 out += (language ?? "") + "\n" + text + "\n"
             case .rule:
                 out += "\n"
+            case .table(let table):
+                for row in [table.header] + table.rows {
+                    out += row.map(\.plain).joined(separator: " ") + "\n"
+                }
             }
         }
         return out
